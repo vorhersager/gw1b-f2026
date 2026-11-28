@@ -20,24 +20,70 @@ Orange: how much each cell changed since the previous checkpoint. Green: a forwa
 reading the token "T".*
 
 It is built for the full model: GW-1B (32 blocks, 290 tensors, 1.15B parameters) is about 4 MB per checkpoint in
-the browser, and a frame of it takes about half a minute and 1.5 GB of memory to make
-([numbers](#what-it-costs-at-gw-1b-size)).
+the browser, and a frame of it takes 20 to 25 seconds to make ([numbers](#what-it-costs-at-gw-1b-size)).
 
 ## Open it
 
-```bash
-gw1b jupyter          # if you do not have a session yet: the tunnel it prints forwards port 6007 as well
-gw1b viz              # on the login node; then open  http://localhost:6007  on your laptop
+Nothing to install: the visualizer is part of the class checkout. Three things have to run: a Jupyter job on a GPU
+node, a tunnel from your laptop to that node, and the visualizer inside the job.
+
+```
+ your laptop                       Pegasus login node                 GPU node, e.g. gpu022
+ browser: localhost:6007  ──ssh──▶  you type gw1b … here  ──6007──▶  your Jupyter job,
+ terminal: the tunnel               (the tunnel passes through)       the visualizer inside it
 ```
 
-`gw1b viz` starts a small server inside your Jupyter job (CPU only, it never touches the GPU) over
-`$GW1B_SCRATCH/users/<netid>/runs`. Other folders: `gw1b viz $GW1B_SCRATCH/checkpoints` (the production run),
-`gw1b viz /scratch/gw1b-class/teams/team3 $GW1B_SCRATCH/users/<netid>/runs`.
+1. **On Pegasus:** `gw1b jupyter`. If you already have a session, it prints the connection lines again.
+2. **On your laptop:** copy line 1 of what it printed into a new terminal and leave that terminal open:
+   `ssh -N -L 8888:<node>:<port> -L 6006:<node>:6006 -L 6007:<node>:6007 … <netid>@pegasus.arc.gwu.edu`. It asks for
+   your 2FA code and then shows nothing: the tunnel is open. Its `6007` part is the visualizer's.
+   (`laptop/gw1b-connect.sh <netid>`, on Windows `laptop\gw1b-connect.ps1 <netid>`, does steps 1 and 2 from the
+   laptop.)
+3. **On Pegasus:** start the visualizer on a run folder, or on a folder of runs.
+
+   ```bash
+   gw1b viz                                                            # your runs: $GW1B_SCRATCH/users/<netid>/runs
+   gw1b viz /scratch/gw1b-class/teams/<team>/runs/<run>                # one run of a team
+   gw1b viz /scratch/gw1b-class/teams/team3/runs/team3-e10-resv-test   # the GW-1B production run of November 2026
+   ```
+
+   It prints `[gw1b] visualizer on <node> inside Jupyter job …`, then `[viz] serving on …`. Leave it running: Ctrl-C
+   stops the visualizer, not the Jupyter job.
+4. **On your laptop:** open http://localhost:6007.
+
+`gw1b viz` starts a small server inside your Jupyter job (CPU only, it never touches the GPU). When a folder holds
+many runs, name the one you want: a team's `runs` folder with a hundred runs is slow to list.
 
 The page opens on the newest checkpoint of the run written to last. The first look at a checkpoint reads it
-(seconds for the proxy models, about half a minute for GW-1B); after that its frame is on disk. With **Follow**
+(seconds for the proxy models, about 20 seconds for GW-1B); after that its frame is on disk. With **Follow**
 ticked the page asks every 30 s; when the training job has written a new checkpoint, the update plays in and your
 camera stays where it was.
+
+### If it does not work
+
+| What you see | Why | What to do |
+|---|---|---|
+| `gw1b: no running Jupyter job` | The visualizer runs inside a job started with `gw1b jupyter`; an Open OnDemand session does not count. | Step 1, then `gw1b viz` again. |
+| The browser cannot reach `localhost:6007` | No tunnel is open to the node your Jupyter job is on now. | `gw1b jupyter --info` on Pegasus prints the tunnel line again: paste it into a laptop terminal and reload. `http://127.0.0.1:6007` works where `localhost` resolves oddly. |
+| The tunnel prints `connect failed: Connection refused` | The tunnel works, but no visualizer is running on that node. | Start `gw1b viz` again, then reload. |
+| The tunnel prints `connect failed: Name or service not known` | The node name in the tunnel command is not a node. | Use the line from `gw1b jupyter --info` unchanged. |
+| The tunnel ends with `Address already in use` or `cannot listen to port` | An older tunnel is still open on the laptop. | Close that terminal, then run the line again. |
+| `gw1b viz` ends with `OSError: [Errno 98] Address already in use` | A visualizer already uses port 6007 on that node: yours from another terminal, or another student's (the port is the same for everyone on a node). | Open http://localhost:6007: if it shows the run you want, use it. Otherwise use another port (below). |
+| The page shows runs you did not ask for | Your tunnel reaches a visualizer that another student started on the same node. | Start your own on another port (below). |
+| The page worked and then stopped | The Jupyter job reached its time limit (4 hours by default), and the visualizer ended with it. | Start again from step 1. The node is usually another one, so the tunnel is new too. |
+| The page has no timeline under the tower | The browser kept the page of the earlier visualizer, or your `gw1b viz` was started before the update. | Reload with Ctrl-Shift-R (Cmd-Shift-R on a Mac). If it is still old, stop `gw1b viz` and start it again. |
+| The timeline starts late or has gaps | Those checkpoints were deleted before anything read them. | Nothing brings them back. Start a watcher with the next run (next section). |
+
+Another port, when 6007 is taken on your node. On Pegasus, written with the equals sign:
+
+```bash
+gw1b viz <run folder> --port=6107
+```
+
+The first lines it prints still say 6007; go by the last one, `[viz] serving on …`. On the laptop, with the node
+name from the line `visualizer on <node>`: `ssh -N -L 6107:<node>:6107 <netid>@pegasus.arc.gwu.edu`, then open
+http://localhost:6107. Any free port will do (6100 to 6199 is a quiet range); use the same number in all three
+places.
 
 ## Keep the whole run: `gw1b viz --watch`
 
@@ -46,8 +92,13 @@ A checkpoint that is deleted before anything looked at it leaves a hole in the t
 The server reads new checkpoints of the runs somebody has open; for a run that trains unattended, start the watcher:
 
 ```bash
-gw1b viz --watch $GW1B_SCRATCH/checkpoints/gw1b-base --prompt "The students trained a language model on" --init
+gw1b viz --watch <run dir> --prompt "The students trained a language model on" --init
 ```
+
+The run folder has to exist, so start the watcher as soon as the training job is running; before that the command
+only prints its usage line. One watcher per run is enough. For a run that trains in a reservation, submit the
+watcher from a shell where `GW1B_SBATCH_EXTRA` is not set: with `--reservation=…` in it the CPU job is sent to the
+reservation as well and never starts.
 
 It submits a CPU job (4 cores, 32 GB, `cpu` partition, up to 7 days; `GW1B_VIZ_WATCH_MEM=48G gw1b viz --watch …`
 asks for more) that writes one frame per checkpoint until the
@@ -71,10 +122,11 @@ chart draws it as a wide column, and the colour and height scales are set by the
 * While the watcher runs (`watcher.json` in the same folder is its heartbeat), the servers showing the run leave new
   checkpoints to it and just show the frames as they arrive. If the watcher dies, they take over after three
   minutes, with the same settings.
-* Frames go to `<run>/viz/frames`. If the run directory is not yours they go to
+* Frames go to `<run>/viz/frames`, with the permissions your umask gives them, like the checkpoints: other people's
+  servers show them if they can read them. If you cannot write to the run directory they go to
   `$GW1B_SCRATCH/users/<netid>/viz-cache` instead (`$GW1B_VIZ_CACHE`), where only your own server sees them — so the
-  owner of a shared run should be the one who starts the watcher. Frames you write there record no prompts unless
-  you name some yourself.
+  watcher of a shared run should be started by someone who can write to it. Frames you write to your cache record
+  no prompts unless you name some yourself.
 * Without Slurm: `python -m gw1b.viz.timeline --run <run dir> --watch`. Without `--watch` it writes the missing
   frames of the checkpoints on disk and exits.
 
@@ -188,15 +240,15 @@ JSON tiles, the format before the timeline (`/api/export` serves it), for notebo
 
 ## What it costs at GW-1B size
 
-Measured on a 2-core machine with checkpoints that have GW-1B's tensor shapes and 16 of its 32 blocks, values random
-(a full 4.6 GB checkpoint could not be written there); times are scaled by the parameter count. Not yet measured on
-Pegasus.
+Times and sizes were measured on Pegasus on the GW-1B production run (November 27, 2026: the watcher job on a `cpu`
+node, 4 cores, one recorded prompt). Memory was not measured there; the job ran within its 32 GB. The memory column
+is an estimate from checkpoints with GW-1B's tensor shapes and half its depth, made off the cluster.
 
-| | time | memory | disk |
+| | time | memory (estimated) | disk |
 |---|---|---|---|
-| one frame (this checkpoint and the previous one, read a module at a time) | ~25 s | ~1.5 GB | 4.2 MB `.png` + 0.1 MB `.json` |
-| … with a recorded completion | + ~0.4 s per token | ~8 GB (the whole model) | + ~0.1 MB per prompt |
-| the watcher's first round with `--init` and a prompt (the initial weights are held next to the checkpoint) | | ~15 GB, estimated | |
+| step 0, rebuilt from the config and the seed (`--init`) | 6.0 s | | 2.8 MB |
+| one frame with one recorded completion (this checkpoint and the previous one, read a module at a time) | 19 to 24.5 s | ~1.5 GB without a completion, ~8 GB with one (the whole model) | 4.2 MB |
+| the watcher's first round with `--init` and a prompt (the initial weights are held next to the checkpoint) | | ~15 GB | |
 | the 20B-token run, 38 checkpoints | | | ~165 MB |
 
 The reader restores one module at a time (embedding, block 0, block 1, …) with Orbax's partial restore, from this

@@ -93,6 +93,11 @@ open the printed URL (its token belongs to the current job). `http://127.0.0.1:8
 resolves oddly. Quick checks: on the laptop `curl -sI http://127.0.0.1:8888/lab | head -1` (an `HTTP/1.1 …` line = the
 tunnel works, the problem is the URL/token/browser); on the login node `gw1b jupyter --info` says *answering*.
 
+**`gw1b viz`: http://localhost:6007 does not open, shows somebody else's runs, or the command ends with
+`OSError: [Errno 98] Address already in use`** — the visualizer listens on port 6007 of the node your Jupyter job is
+on, and that port is the same for everyone on the node. The steps, the causes and the way to use another port
+(`gw1b viz <run folder> --port=6107`) are in [VISUALIZER.md](VISUALIZER.md#if-it-does-not-work).
+
 **Colab: "Unable to connect to the runtime"** — see [COLAB.md](COLAB.md): the tunnel terminal must stay open; paste the
 URL with the token; try the JupyterLab URL in a browser tab first.
 
