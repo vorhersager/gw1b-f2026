@@ -65,9 +65,12 @@ them in `$GW1B_SCRATCH/teams/team<N>/runs` (`--set run.out_dir=…`).
   ```
   then train linear probes (scikit-learn is installed) per layer and per checkpoint.
 * Calibration / factuality classifiers: `lm_eval_adapter.GW1BLM.loglikelihood(...)` gives per-continuation log-probs.
-* Weights over training: the 3D visualizer (`gw1b viz`, [VISUALIZER.md](VISUALIZER.md)) shows every matrix of any
-  checkpoint and the change between checkpoints; `gw1b.viz.export.load_params(run_dir, step)` gives you the same
-  arrays as numpy for your own analyses (per-head norms, weight-matrix spectra, similarity across steps).
+* Weights over training: the 3D visualizer (`gw1b viz`, [VISUALIZER.md](VISUALIZER.md)) shows every matrix of every
+  checkpoint and plays the change between them; `gw1b viz --watch <run dir>` keeps one frame per checkpoint
+  (`<run>/viz/frames`: per tensor the RMS, the relative update and tiles of both, readable with
+  `gw1b.viz.timeline.read_frame` / `decode_tile`) after the trainer has deleted the checkpoint itself.
+  `gw1b.viz.export.load_params(run_dir, step)` gives you a checkpoint's arrays as numpy for your own analyses
+  (per-head norms, weight-matrix spectra, similarity across steps).
 
 ## Everyone
 

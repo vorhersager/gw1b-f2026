@@ -11,6 +11,7 @@ of the new token over all previous positions per layer (mean over heads), and th
 """
 from __future__ import annotations
 
+import base64
 import math
 import time
 from typing import Any
@@ -203,3 +204,37 @@ def trace_generate(model: NumpyModel, tokenizer, prompt: str, max_new: int = 32,
     return {"prompt": prompt, "prompt_tokens": prompt_tokens, "steps": steps, "completion": text,
             "reached_eos": reached_eos, "temperature": temperature, "seed": seed, "cells": cells,
             "seconds": round(time.time() - t0, 2)}
+
+
+def _b64(a: np.ndarray) -> str:
+    return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode("ascii")
+
+
+def compact_trace(trace: dict[str, Any]) -> dict[str, Any]:
+    """The trace with the per-token arrays as base64 bytes — what a timeline frame stores (about 15x smaller).
+
+    Per generated token: `resid_q` int8 [L+1, cells] with one scale `resid_hi` (the page colours the strips of a
+    token on one scale anyway), `final_q` int8 [cells] / `final_hi`, `attn_q` uint8 [L, S] with one scale per
+    layer in `attn_hi` (the page shades the context by attention relative to the layer's maximum). The per-head
+    maximum (`attn_max_head`) is not kept. viz.js reads both forms.
+    """
+    out = {k: v for k, v in trace.items() if k != "steps"}
+    out["compact"] = 1
+    steps = []
+    for s in trace["steps"]:
+        resid = np.asarray(s["resid"], np.float64)
+        hi = float(np.abs(resid).max()) or 1.0
+        final = np.asarray(s["final"], np.float64)
+        fhi = float(np.abs(final).max()) or 1.0
+        attn = np.asarray(s["attn"], np.float64)                       # [L, S]
+        ahi = np.maximum(attn.max(axis=1), 1e-12)
+        steps.append({
+            "position": s["position"], "token": s["token"], "top": s["top"],
+            "resid_norm": [round(float(x), 4) for x in s["resid_norm"]],
+            "resid_q": _b64(np.round(resid / hi * 127).astype(np.int8)), "resid_hi": hi, "resid_shape": list(resid.shape),
+            "final_q": _b64(np.round(final / fhi * 127).astype(np.int8)), "final_hi": fhi,
+            "attn_q": _b64(np.round(attn / ahi[:, None] * 255).astype(np.uint8)), "attn_shape": list(attn.shape),
+            "attn_hi": [round(float(x), 5) for x in ahi],
+        })
+    out["steps"] = steps
+    return out

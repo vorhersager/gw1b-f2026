@@ -14,6 +14,7 @@
 #   gw1b kernel                     install a "GW1B" Jupyter kernel for the Pegasus Jupyter app / VS Code
 #   gw1b tensorboard [logdir]       TensorBoard for your runs, through the Jupyter tunnel (http://localhost:6006)
 #   gw1b viz [runs-dir ...]         3D model/weights visualizer for your runs, through the Jupyter tunnel (http://localhost:6007)
+#   gw1b viz --watch <run-dir>      CPU job that keeps one visualizer frame per checkpoint of a run (so its timeline is complete)
 #   gw1b log [run-name|jobid]       follow the training log of your latest (or the named) job
 #   gw1b notebooks                  refresh ~/gw1b/notebooks from the class repo (your edited copies are kept as .bak)
 #
@@ -31,7 +32,7 @@ USER_DIR="$GW1B_SCRATCH/users/$USER"
 
 die()  { echo "gw1b: $*" >&2; exit 1; }
 info() { echo "[gw1b] $*"; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 # ------------------------------------------------------------------ option parsing
 OPT_GPUS="$GW1B_DEFAULT_GPUS"; OPT_GPU_TYPE=""; OPT_NODES=1; OPT_PART=""; OPT_TIME=""; OPT_CPUS="$GW1B_DEFAULT_CPUS"; OPT_MEM="$GW1B_DEFAULT_MEM"
@@ -338,18 +339,40 @@ cmd_tensorboard() {  # gw1b tensorboard [logdir] — runs inside your Jupyter jo
         "$GW1B_HOME/bin/gw1b-exec" tensorboard --logdir "$logdir" --port 6006 --bind_all --reload_interval 15
 }
 
-cmd_viz() {  # gw1b viz [runs-dir ...] — the 3D visualizer server inside your Jupyter job (tunnel port 6007), CPU only
-    local -a roots=("$@"); [[ ${#roots[@]} -gt 0 ]] || roots=("$USER_DIR/runs")
+cmd_viz() {  # gw1b viz [runs-dir ...] [server options] — the 3D visualizer server inside your Jupyter job (tunnel port 6007), CPU only
+             # gw1b viz --watch <run-dir> [--prompt "..."] [--init] — a CPU batch job: one frame per checkpoint until the run ends
+    if [[ "${1:-}" == "--watch" ]]; then
+        # The trainer keeps only the last few checkpoints, so a run's timeline is complete only if every checkpoint is
+        # read while it exists. The page does that while someone has it open; this job does it unattended.
+        shift
+        local run="${1:-}"; [[ -n "$run" && -d "$run" ]] || die "usage: gw1b viz --watch <run directory> [--prompt \"text\"] [--init] [--interval 60]"
+        shift
+        run="$(cd "$run" && pwd)"
+        OPT_CPU=1; OPT_GPUS=0; OPT_CPUS=4; OPT_MEM="${GW1B_VIZ_WATCH_MEM:-32G}"; OPT_TIME="${GW1B_VIZ_WATCH_TIME:-7-00:00:00}"; OPT_NAME="gw1b-viz-watch"
+        local wid; wid="$(submit "$GW1B_HOME/slurm/run.sbatch" -m gw1b.viz.timeline --run "$run" --watch "$@")"
+        info "submitted job $wid on partition $(partition_for) ($OPT_CPUS cores, $OPT_MEM, $OPT_TIME): one frame per checkpoint of $run"
+        info "frames: $run/viz/frames (or your viz-cache if the run is not yours)   log: gw1b log $wid   stop: gw1b cancel $wid"
+        return
+    fi
+    local -a roots=() opts=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --prompt|--max-new|--tile|--interval) [[ $# -ge 2 ]] || die "$1 needs a value"; opts+=("$1" "$2"); shift 2 ;;
+            --*) opts+=("$1"); shift ;;
+            *) roots+=("$1"); shift ;;
+        esac
+    done
+    [[ ${#roots[@]} -gt 0 ]] || roots=("$USER_DIR/runs")
     local r; for r in "${roots[@]}"; do [[ -d "$r" ]] || die "no such directory: $r"; done
     local id; id="$(squeue -u "$USER" -h -n gw1b-jupyter -t R -o %i 2>/dev/null | head -1 || true)"
     if [[ -z "$id" ]]; then
-        die "no running Jupyter job. The visualizer is reached through the tunnel of 'gw1b jupyter' (port 6007): start one, then run this again — or export a page: gw1b python -m gw1b.viz.export --run <run dir> --html model.html"
+        die "no running Jupyter job. The visualizer is reached through the tunnel of 'gw1b jupyter' (port 6007): start one, then run this again — or export a page: gw1b python -m gw1b.viz.export --run <run dir> --html run.html --shrink 2"
     fi
     local node; node="$(squeue -j "$id" -h -o %N 2>/dev/null)"
     info "visualizer on $node inside Jupyter job $id for: ${roots[*]}"
     info "open  http://localhost:6007  on your laptop (the 'gw1b jupyter' tunnel forwards 6007). Ctrl-C stops it, not the job."
     exec srun --jobid="$id" --overlap --export=ALL,GW1B_HOME="$GW1B_HOME",JAX_PLATFORMS=cpu --pty \
-        "$GW1B_HOME/bin/gw1b-exec" python -m gw1b.viz.server --runs "${roots[@]}" --port 6007
+        "$GW1B_HOME/bin/gw1b-exec" python -m gw1b.viz.server --runs "${roots[@]}" --port 6007 ${opts[@]+"${opts[@]}"}
 }
 
 cmd_log() {  # gw1b log [run-name|jobid] — follow the output of a job (default: your most recent gw1b job)

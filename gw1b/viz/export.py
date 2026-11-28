@@ -1,17 +1,27 @@
-"""Reduce a checkpoint to what the 3D visualizer needs: one small tile per weight matrix + statistics.
+"""Exports for the 3D visualizer: pages to send around, and one checkpoint as JSON tiles.
 
-    python -m gw1b.viz.export --run <run dir> [--step N] [--compare M] [--tile 48] [--out file.json] [--html page.html]
+    python -m gw1b.viz.export --run <run dir> --html run.html [--shrink 2] [--every 2]      # one self-contained file
+    python -m gw1b.viz.export --run <run dir> --site folder/                                # index.html + data/ for a web server
+    python -m gw1b.viz.export --run <run dir> [--step N] [--compare M] [--tile 48] [--out file.json]
 
-A 1.15B-parameter checkpoint is 4.6 GB; the browser gets ~5 MB: every 2-D parameter becomes an at most tile x tile
-grid of block RMS values (magnitude), block means (sign), and block RMS of the change since the previous checkpoint;
-vectors (norm scales) become one row. Runs on CPU (set JAX_PLATFORMS=cpu when a GPU is busy next to it).
+--html and --site write the page with the run's timeline (the frames of gw1b/viz/timeline.py; checkpoints on disk
+that have no frame yet are read first). The third form is the format before the timeline, kept for notebooks: every
+2-D parameter of ONE checkpoint as an at most tile x tile grid of block RMS values (magnitude), block means (sign) and
+block RMS of the change since the previous checkpoint, as JSON; vectors (norm scales) become one row. This module
+also holds what the others share: reading a checkpoint as plain arrays (`load_params`), `checkpoint_steps`,
+`metrics_at`. Runs on CPU (set JAX_PLATFORMS=cpu when a GPU is busy next to it).
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import html
 import json
+import logging
 import math
 import os
+import re
+import shutil
 import time
 from typing import Any
 
@@ -33,6 +43,9 @@ ROLES = {  # parameter name -> (group, short label) for the layout
     "mlp.down_proj.kernel": ("mlp", "down"),
     "final_norm.scale": ("norm", "final norm"),
     "lm_head.kernel": ("head", "LM head"),
+    "input_norm.bias": ("norm", "norm bias (attn)"),          # model.norm: layernorm
+    "post_attn_norm.bias": ("norm", "norm bias (mlp)"),
+    "final_norm.bias": ("norm", "final norm bias"),
 }
 
 
@@ -243,71 +256,192 @@ def write_json(data: dict[str, Any], path: str) -> str:
     return path
 
 
-def write_html(data: dict[str, Any], path: str) -> str:
-    """A single self-contained page: index.html + viz.js + three.js + the data (open it anywhere, no server)."""
-    with open(os.path.join(STATIC_DIR, "index.html")) as f:
-        html = f.read()
-    with open(os.path.join(STATIC_DIR, "viz.js")) as f:
-        js = f.read()
-    with open(os.path.join(STATIC_DIR, "vendor", "three.module.min.js")) as f:
-        three = f.read()
-    with open(os.path.join(STATIC_DIR, "vendor", "OrbitControls.js")) as f:
-        orbit = f.read()
-    payload = dumps(data).replace("</", "<\\/")
-    assert js.startswith("// GW1B"), "viz.js header changed"
-    js_inline = js.replace("import * as THREE from 'three';", "const THREE = await import(window.__gw1b_three);", 1)
-    js_inline = js_inline.replace("import { OrbitControls } from './vendor/OrbitControls.js';",
-                                  "const { OrbitControls } = await import(window.__gw1b_orbit);", 1)
-    assert js_inline != js, "viz.js imports changed; update write_html"
-    js_safe = js_inline.replace("</script", "<\\/script")
-    # one file, no server, no internet: three.js and OrbitControls become blob-URL modules
-    lit = lambda src: json.dumps(src).replace("</", "<\\/")   # a JS string literal that cannot close the <script>
-    inline = f"""<script>
-window.__gw1b_three = URL.createObjectURL(new Blob([{lit(three)}], {{type: 'text/javascript'}}));
-window.__gw1b_orbit = URL.createObjectURL(new Blob([{lit(orbit)}.replace("from 'three'", "from '" + window.__gw1b_three + "'")], {{type: 'text/javascript'}}));
-</script>
-<script id="gw1b-data" type="application/json">{payload}</script>
-<script type="module">{js_safe}</script>"""
-    html = html.replace('<script type="importmap">', '<script type="text/plain" data-replaced="importmap">', 1)
-    html = html.replace('<script type="module" src="viz.js"></script>', inline, 1)
+# ---------------------------------------------------------------------------
+# pages to send around: the timeline (gw1b/viz/timeline.py) as a folder or as one file
+# ---------------------------------------------------------------------------
+def _static(*parts: str) -> str:
+    with open(os.path.join(STATIC_DIR, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+def inline_js() -> str:
+    """three.js + OrbitControls + viz.js as one script without imports, for the pages that are sent around: they
+    then load no script file, need no internet, and run where module files and blob: URLs are not allowed
+    (file://, strict hosts)."""
+    three, orbit, app = _static("vendor", "three.module.min.js"), _static("vendor", "OrbitControls.js"), _static("viz.js")
+    m = re.search(r"export\s*\{([^}]*)\}\s*;?\s*$", three)
+    assert m, "three.module.min.js has no trailing export list any more; update inline_js"
+    pairs = []
+    for item in m.group(1).split(","):
+        local, _, public = item.strip().partition(" as ")
+        if local:
+            pairs.append(f"{(public or local).strip()}:{local.strip()}")
+    three_js = "const THREE = (() => {\n" + three[:m.start()] + "\nreturn {" + ",".join(pairs) + "};\n})();\n"
+    orbit, n1 = re.subn(r"import\s*\{([^}]*)\}\s*from\s*'three';", lambda mm: "const {" + mm.group(1) + "} = THREE;", orbit, count=1)
+    orbit, n2 = re.subn(r"export\s*\{\s*OrbitControls\s*\}\s*;", "return { OrbitControls };", orbit, count=1)
+    assert n1 == 1 and n2 == 1, "OrbitControls.js import/export changed; update inline_js"
+    orbit_js = "const { OrbitControls } = (() => {\n" + orbit + "\n})();\n"
+    assert app.startswith("// GW1B"), "viz.js header changed"
+    lines = ("import * as THREE from 'three';", "import { OrbitControls } from './vendor/OrbitControls.js';")
+    assert all(line in app for line in lines), "viz.js imports changed; update inline_js"
+    for line in lines:
+        app = app.replace(line, "", 1)
+    return (three_js + orbit_js + app).replace("</script", "<\\/script")
+
+
+def timeline_frames(run_dir: str, shrink: int = 1, every: int = 1, steps: list[int] | None = None,
+                    extra_probes: dict[int, list[dict[str, Any]]] | None = None, note: str | None = None):
+    """(index, metrics, frames) of a run for a page that is sent around. frames yields (step, png bytes, header) for
+    the chosen checkpoints: `steps`, or every `every`-th counted back from the last one (the first is kept too);
+    shrink = 2, 4, ... pools the tiles so the page is that much smaller on both sides; `note` is a line the page
+    shows next to the run's name (what this export is)."""
+    from . import timeline as tl
+    run_dir = os.path.abspath(run_dir)
+    index = tl.load_index(run_dir)
+    if index is None or not index["frames"]:
+        raise FileNotFoundError(f"no frames for {run_dir}: run  python -m gw1b.viz.timeline --run {run_dir}  first")
+    have = [f["step"] for f in index["frames"]]
+    if steps:
+        chosen = [s for s in have if s in set(int(x) for x in steps)]
+    else:
+        n = len(have)
+        chosen = [s for i, s in enumerate(have) if i == 0 or (n - 1 - i) % max(1, every) == 0]
+    layout = index["layout"]
+    small = tl.shrink_layout(layout, shrink) if shrink > 1 else layout
+    loaded = []
+    for step in chosen:
+        png, header = tl.read_frame(run_dir, step)
+        if shrink > 1:
+            atlas, header = tl.shrink_frame(layout, small, tl.read_png(png), header, shrink)
+            png = tl.write_png(atlas)
+        if extra_probes and step in extra_probes:
+            known = {p["prompt"] for p in header.get("probes", [])}
+            header = {**header, "probes": header.get("probes", []) + [p for p in extra_probes[step] if p["prompt"] not in known]}
+        loaded.append((step, png, header))
+    index = {**index, "layout": small, "frames": [tl.frame_summary(h) for _, _, h in loaded], "on_disk": [], "pending": [],
+             "can_generate": False, "exported_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if note:
+        index["note"] = note
+    return index, tl.metrics_series(run_dir), loaded
+
+
+def _page(index: dict[str, Any], scripts: list[str], title: str | None = None) -> str:
+    """index.html for a page that is sent around: its module script replaced by `scripts` (where the data is) and the
+    one bundled script, so the page loads no script file — it works from a laptop's disk and on hosts that only
+    serve a page and its data. The <title> names the run."""
+    page = _static("index.html")
+    tag, importmap, old = '<script type="module" src="viz.js"></script>', '<script type="importmap">', "<title>GW1B model visualizer</title>"
+    assert all(page.count(x) == 1 for x in (tag, importmap, old)), "index.html changed; update export._page"
+    page = page.replace(importmap, '<script type="text/plain" data-was="importmap">', 1)
+    page = page.replace(old, f"<title>{html.escape(title or index['run'] + ' — GW1B model visualizer')}</title>", 1)
+    return page.replace(tag, "\n".join(scripts + [f'<script type="module">{inline_js()}</script>']), 1)
+
+
+def write_site(run_dir: str, out_dir: str, title: str | None = None, **kw) -> str:
+    """The page as a folder any static web server can serve: index.html (with its script inlined) and data/
+    (index.json and one .png + .json per checkpoint). Frames are fetched as the film plays, so the whole run can be
+    kept at full detail. Returns the path of index.html."""
+    index, metrics, frames = timeline_frames(run_dir, **kw)
+    data_dir = os.path.join(out_dir, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
+        f.write(_page(index, ['<script>window.GW1B_STATIC = "data/";</script>'], title))
+    shutil.copyfile(os.path.join(STATIC_DIR, "vendor", "LICENSE.three.txt"), os.path.join(out_dir, "LICENSE.three.txt"))
+    for step, png, header in frames:
+        base = os.path.join(data_dir, f"step-{step:09d}")
+        with open(base + ".png", "wb") as f:
+            f.write(png)
+        with open(base + ".json", "w") as f:
+            f.write(dumps(header))
+    with open(os.path.join(data_dir, "index.json"), "w") as f:
+        f.write(dumps({"index": index, "metrics": metrics}))
+    return os.path.join(out_dir, "index.html")
+
+
+def write_html(run_dir: str, path: str, title: str | None = None, **kw) -> str:
+    """The page as a single self-contained file: script, three.js and every frame inlined (the atlases as base64).
+    Opens from a laptop's disk without a server. A whole GW-1B run at full detail is ~200 MB this way — pass
+    shrink=2 and/or every=2, or use write_site."""
+    index, metrics, frames = timeline_frames(run_dir, **kw)
+    safe = lambda text: text.replace("</", "<\\/")          # cannot close the <script> element it sits in
+    parts = [f'<script id="gw1b-data" type="application/json">{safe(dumps({"index": index, "metrics": metrics}))}</script>']
+    for step, png, header in frames:
+        parts.append(f'<script id="gw1b-hdr-{step}" type="application/json">{safe(dumps(header))}</script>')
+        parts.append(f'<script id="gw1b-png-{step}" type="text/plain">{base64.b64encode(png).decode("ascii")}</script>')
     os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
-    with open(path, "w") as f:
-        f.write(html)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(_page(index, parts, title))
     return path
 
 
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(description="export a checkpoint for the 3D visualizer")
+    os.environ.setdefault("JAX_PLATFORMS", "cpu")
+    logging.getLogger("absl").setLevel(logging.ERROR)       # Orbax says "directory is read only" on every look
+    ap = argparse.ArgumentParser(description="export a run for the 3D visualizer: a page to send around (--html, "
+                                             "--site), or one checkpoint as JSON tiles (the format before the timeline)")
     ap.add_argument("--run", required=True, help="run directory (with checkpoints/ and config.yaml)")
-    ap.add_argument("--step", type=int, default=None, help="checkpoint step (default: latest)")
-    ap.add_argument("--compare", default="previous", help="step to diff against: a number, 'previous' (default) or 'none'")
-    ap.add_argument("--tile", type=int, default=48, help="max cells per side of a weight tile (default 48)")
-    ap.add_argument("--out", default=None, help="JSON output (default: <run>/viz/step-<N>.json)")
-    ap.add_argument("--html", default=None, help="also write a self-contained HTML page")
-    ap.add_argument("--prompt", default=None, help="also record an animated completion of this prompt (needs the run's tokenizer)")
-    ap.add_argument("--max-new", type=int, default=32)
+    ap.add_argument("--html", default=None, help="write one self-contained page with the run's timeline")
+    ap.add_argument("--site", default=None, help="write a folder (index.html + data/) for a static web server")
+    ap.add_argument("--shrink", type=int, default=1, choices=(1, 2, 4, 8), help="pool the tiles: 2 = a quarter of the bytes")
+    ap.add_argument("--every", type=int, default=1, help="keep every N-th checkpoint (the first and the last always)")
+    ap.add_argument("--steps", default=None, help="keep only these steps (comma-separated)")
+    ap.add_argument("--note", default=None, help="--html/--site: a line shown next to the run's name, e.g. what this export is")
+    ap.add_argument("--title", default=None, help="--html/--site: the page's title (default: '<run> — GW1B model visualizer')")
+    ap.add_argument("--no-capture", action="store_true", help="--html/--site: use the frames that exist, do not read "
+                    "checkpoints that have none yet")
+    ap.add_argument("--init", action="store_true", help="--html/--site: also add step 0 (weights rebuilt from the seed) "
+                    "when capturing a run from its first checkpoint")
+    ap.add_argument("--prompt", action="append", default=[], help="add a completion of this prompt (repeatable) for the "
+                    "latest checkpoint; a run whose frames record no prompt yet records it from now on")
+    ap.add_argument("--max-new", type=int, default=16)
     ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--step", type=int, default=None, help="JSON export: checkpoint step (default: latest)")
+    ap.add_argument("--compare", default="previous", help="JSON export: step to diff against: a number, 'previous' or 'none'")
+    ap.add_argument("--tile", type=int, default=None, help="cells per side: 56 along d_model for frames, 48 for the JSON export")
+    ap.add_argument("--out", default=None, help="JSON export: output file (default: <run>/viz/step-<N>.json)")
     a = ap.parse_args(argv)
+    if a.html or a.site:
+        from . import timeline as tl
+        if not a.no_capture:                                 # frames written now record what the run's frames record
+            own = tl.read_settings(a.run).get("prompts")
+            tl.capture(a.run, tile=a.tile or 56, prompts=None if own else (a.prompt or None), max_new=a.max_new,
+                       temperature=a.temperature, init=a.init or None)
+        extra = None
+        on_disk, have = checkpoint_steps(a.run), tl.frame_steps(a.run)
+        if a.prompt and have and have[-1] in on_disk:        # the latest checkpoint gets the prompts even if its frame is older
+            known = {p["prompt"] for p in tl.read_frame(a.run, have[-1])[1].get("probes", [])}
+            missing = [p for p in a.prompt if p not in known]
+            if missing:
+                cfg = load_config(os.path.join(a.run, "config.yaml"))
+                extra = {have[-1]: tl.record_probes(load_params(a.run, have[-1]), cfg, missing, a.max_new, a.temperature)}
+        kw = dict(shrink=a.shrink, every=a.every, steps=[int(x) for x in a.steps.split(",")] if a.steps else None, extra_probes=extra,
+                  note=a.note, title=a.title)
+        if a.site:
+            page = write_site(a.run, a.site, **kw)
+            size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(a.site) for f in fs)
+            print(f"[viz] site -> {page}  ({size / 1e6:.1f} MB in {a.site}; serve the folder, e.g. python -m http.server -d {a.site})")
+        if a.html:
+            page = write_html(a.run, a.html, **kw)
+            print(f"[viz] self-contained page -> {page}  ({os.path.getsize(page) / 1e6:.1f} MB)")
+        return
     compare: int | None | str = a.compare
     if isinstance(compare, str) and compare.lower() in ("none", "no", ""):
         compare = None
     elif isinstance(compare, str) and compare.isdigit():
         compare = int(compare)
-    data = export_run(a.run, a.step, compare, a.tile)
-    if a.prompt is not None:
+    data = export_run(a.run, a.step, compare, a.tile or 48)
+    if a.prompt:
         from ..tokenizer import Tokenizer
         from .trace import NumpyModel, trace_generate
         cfg = load_config(os.path.join(a.run, "config.yaml"))
         model = NumpyModel(load_params(a.run, data["step"]), cfg.model)
-        data["generation"] = trace_generate(model, Tokenizer(cfg.data.tokenizer), a.prompt, a.max_new, a.temperature)
+        data["generation"] = trace_generate(model, Tokenizer(cfg.data.tokenizer), a.prompt[0], a.max_new, a.temperature)
         print(f"[viz] completion ({len(data['generation']['steps'])} tokens, {data['generation']['seconds']}s): "
-              f"{a.prompt!r} -> {data['generation']['completion']!r}")
+              f"{a.prompt[0]!r} -> {data['generation']['completion']!r}")
     out = a.out or os.path.join(a.run, "viz", f"step-{data['step']}.json")
     write_json(data, out)
     print(f"[viz] {data['run']} step {data['step']} ({data['n_params']/1e6:.1f}M params, {len(data['tensors'])} tensors, "
           f"{os.path.getsize(out)/1e6:.1f} MB) -> {out}  [{data['export_seconds']}s]")
-    if a.html:
-        print(f"[viz] self-contained page -> {write_html(data, a.html)}")
 
 
 if __name__ == "__main__":
