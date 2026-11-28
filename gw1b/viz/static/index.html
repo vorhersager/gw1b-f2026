@@ -1,102 +1,310 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GW1B model visualizer</title>
+<link rel="icon" href="data:,">
 <style>
-  :root { --bg: #0e1117; --panel: rgba(18, 22, 30, 0.92); --line: #2a3140; --fg: #e6e9ef; --muted: #8b94a7; --accent: #6fb3ff; }
+  /* Layout: the 3D tower fills the stage; the run's timeline is docked under it like a film strip; one column on
+     the right holds what the current selection needs (a prompt, a tensor). Blue = weights, orange = updates,
+     aqua = the signal of a forward pass. */
+  :root {
+    --scene: #edf0f4; --panel: #ffffff; --panel-2: #f3f5f8; --ink: #141a21; --ink-2: #5b6573; --ink-3: #8a94a2;
+    --hair: #e1e6ec; --axis: #b7c0cb; --slab-side: #c4ccd6; --edge: #9aa5b2; --no-data: #d6dce4;
+    --weights: #257de0; --updates: #f47230; --signal: #00b894; --focus: #1b64be;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --scene: #0e1217; --panel: #161b22; --panel-2: #1e252e; --ink: #e8ecf1; --ink-2: #98a2b0; --ink-3: #66717f;
+      --hair: #262e38; --axis: #414c59; --slab-side: #2a333e; --edge: #46525f; --no-data: #262d36;
+      --weights: #338ced; --updates: #e76624; --signal: #00a888; --focus: #84b9f3;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --scene: #0e1217; --panel: #161b22; --panel-2: #1e252e; --ink: #e8ecf1; --ink-2: #98a2b0; --ink-3: #66717f;
+    --hair: #262e38; --axis: #414c59; --slab-side: #2a333e; --edge: #46525f; --no-data: #262d36;
+    --weights: #338ced; --updates: #e76624; --signal: #00a888; --focus: #84b9f3;
+    color-scheme: dark;
+  }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-  #c { position: fixed; inset: 0; display: block; }
-  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; backdrop-filter: blur(6px); }
-  #ui { top: 12px; left: 12px; width: 330px; max-height: calc(100% - 24px); overflow: auto; }
-  #ui h1 { font-size: 15px; margin: 0 0 6px; font-weight: 600; letter-spacing: .2px; }
-  #ui h1 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
-  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
-  .row label { color: var(--muted); min-width: 52px; }
-  select, button, input[type=number] { background: #161b25; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; font: inherit; }
-  select { max-width: 200px; }
-  button { cursor: pointer; } button:hover { border-color: var(--accent); }
-  input[type=range] { width: 120px; }
-  #metrics { margin: 8px 0 4px; padding: 8px; background: #121722; border-radius: 6px; line-height: 1.6; }
-  #metrics b { color: var(--fg); font-weight: 600; } #metrics span { color: var(--muted); }
-  #status { color: var(--accent); min-height: 1.2em; }
-  #legend { display: block; width: 300px; height: 14px; border-radius: 3px; margin-top: 4px; }
-  #legendlbl { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
-  #info { right: 12px; top: 12px; width: 300px; display: none; }
-  #info h2 { font-size: 14px; margin: 0 0 2px; } #info .id { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 11px; word-break: break-all; }
-  #info table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 12px; }
-  #info td { padding: 1px 0; } #info td:last-child { text-align: right; font-family: ui-monospace, Menlo, monospace; }
-  #info canvas { display: block; width: 100%; border-radius: 4px; background: #121722; margin-top: 6px; }
-  #help { bottom: 12px; left: 12px; color: var(--muted); font-size: 11.5px; }
-  #gen { right: 12px; bottom: 12px; width: 360px; max-height: 60%; overflow: auto; }
-  #gen h1 { font-size: 14px; margin: 0 0 6px; font-weight: 600; } #gen h1 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
-  #gen textarea { width: 100%; background: #161b25; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: inherit; resize: vertical; }
-  #gen label { min-width: 0; } #gen input[type=range] { width: 90px; }
-  #tokens { margin-top: 8px; line-height: 1.9; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; word-break: break-word; }
-  #tokens .tok { display: inline-block; padding: 0 3px; margin: 1px 1px; border-radius: 3px; background: rgba(111,179,255,0.0); border: 1px solid transparent; white-space: pre; }
-  #tokens .tok.gen { border-color: #2f3a4d; } #tokens .tok.cur { outline: 1px solid #ffb454; } #tokens .tok.eos { color: var(--muted); }
-  #topk { margin-top: 6px; } #topk .bar { display: flex; align-items: center; gap: 6px; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; margin: 1px 0; }
-  #topk .bar .t { width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: pre; } #topk .bar .b { height: 9px; background: #6fb3ff; border-radius: 2px; }
-  #topk .bar.chosen .b { background: #ffb454; } #topk .bar .p { color: var(--muted); width: 48px; text-align: right; }
-  #help kbd { background: #1a2030; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
-  .hint { color: var(--muted); font-size: 11.5px; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--scene); color: var(--ink); font: 13px/1.45 var(--font); display: grid;
+         grid-template: "bar bar" auto "stage side" minmax(0, 1fr) "dock dock" auto / minmax(0, 1fr) auto; overflow: hidden; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  /* top bar ------------------------------------------------------------------------------------ */
+  #bar { grid-area: bar; display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; padding: 8px 14px;
+         background: var(--panel); border-bottom: 1px solid var(--hair); }
+  #bar h1 { font-size: 14px; font-weight: 650; margin: 0; letter-spacing: 0.1px; white-space: nowrap; }
+  .field { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .field > span, .check span { color: var(--ink-2); }
+  select, .btn, input[type="number"], textarea {
+    background: var(--panel-2); border: 1px solid var(--hair); border-radius: 6px; padding: 4px 8px; }
+  select { max-width: 216px; text-overflow: ellipsis; }
+  .btn { cursor: pointer; white-space: nowrap; }
+  .btn:hover:not(:disabled), select:hover { border-color: var(--axis); }
+  .btn:disabled { color: var(--ink-3); cursor: default; }
+  .btn[aria-pressed="true"] { border-color: var(--ink-2); background: var(--panel); }
+  .check { display: flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; }
+  .check input { accent-color: var(--ink-2); margin: 0; }
+  input[type="range"] { accent-color: var(--ink-2); width: 92px; }
+  #bar .spacer { flex: 1 1 0; }
+  #runnote { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #runnote:empty { display: none; }
+  #runnote:not(:empty) ~ .spacer { display: none; }   /* an exported page: the note takes the free space instead */
+  #runnote b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+  .menu { position: relative; }
+  .menu > summary { list-style: none; }
+  .menu > summary::-webkit-details-marker { display: none; }
+  .menu .pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 6; padding: 11px 13px; display: flex; flex-direction: column;
+               gap: 9px; min-width: 232px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.18); }
+
+  /* stage --------------------------------------------------------------------------------------- */
+  #stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  #labels span { position: absolute; left: 0; top: 0; white-space: nowrap; color: var(--ink-2); font-size: 11.5px;
+                 will-change: transform; text-shadow: 0 0 3px var(--scene), 0 0 3px var(--scene); }
+  #labels span.col { color: var(--ink); font-weight: 600; }
+  #labels span.cap { color: var(--ink-2); font-size: 12.5px; }
+  #labels span.tok { color: var(--ink); font-family: var(--mono); font-size: 11.5px; background: var(--panel);
+                     border: 1px solid var(--hair); border-radius: 4px; padding: 0 5px; text-shadow: none; white-space: pre; }
+  #labels span.tok.chosen { border-color: var(--signal); box-shadow: inset 3px 0 0 var(--signal); }
+  .card { background: var(--panel); border: 1px solid var(--hair); border-radius: 8px; }
+  #legend { position: absolute; left: 12px; bottom: 12px; width: 268px; padding: 9px 11px 10px; }
+  #legend b { font-weight: 600; }
+  #legend canvas { display: block; width: 100%; height: 10px; border-radius: 3px; margin: 6px 0 3px; }
+  #legend .ends { display: flex; justify-content: space-between; color: var(--ink-2); font-size: 11.5px;
+                  font-variant-numeric: tabular-nums; }
+  #legend p { margin: 6px 0 0; color: var(--ink-2); font-size: 11.5px; line-height: 1.4; }
+  #status { position: absolute; left: 12px; top: 12px; max-width: min(520px, calc(100% - 24px)); padding: 6px 10px;
+            display: none; }
+  #status.err { border-color: var(--updates); }
+  #nametag { position: absolute; left: 0; top: 0; padding: 3px 8px; font-size: 12px; pointer-events: none; display: none;
+             white-space: nowrap; line-height: 1.35; box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+  #nametag b { font-weight: 600; display: block; } #nametag i { font-style: normal; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+  /* side column ---------------------------------------------------------------------------------- */
+  #side { grid-area: side; width: 348px; min-height: 0; overflow-y: auto; background: var(--panel);
+          border-left: 1px solid var(--hair); display: flex; flex-direction: column; }
+  #side section { padding: 12px 14px 14px; border-bottom: 1px solid var(--hair); display: flex; flex-direction: column; gap: 9px; }
+  #side h2 { font-size: 13px; font-weight: 650; margin: 0; display: flex; align-items: baseline; gap: 8px; }
+  #side h2 small { font-weight: 400; color: var(--ink-2); font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .note { color: var(--ink-2); font-size: 12px; margin: 0; }
+  #info .about { font-size: 12px; margin: 0 0 4px; padding: 7px 9px; border-radius: 6px; background: var(--panel-2); }
+  textarea { width: 100%; resize: vertical; min-height: 44px; }
+  input[type="number"] { width: 62px; }
+  #tokens { font-family: var(--mono); font-size: 12px; line-height: 1.9; word-break: break-word; max-height: 168px; overflow-y: auto; }
+  #tokens .tok { display: inline-block; white-space: pre; padding: 0 3px; margin: 1px 1px; border-radius: 3px;
+                 border: 1px solid transparent; background: color-mix(in srgb, var(--signal) calc(var(--a, 0) * 62%), transparent); }
+  #tokens .tok.new { border-color: var(--hair); }
+  #tokens .tok.cur { border-color: var(--signal); }
+  #topk { display: grid; grid-template-columns: minmax(0, 96px) 1fr auto; gap: 3px 8px; align-items: center; font-size: 12px; }
+  #topk .t { font-family: var(--mono); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  #topk .b { height: 8px; border-radius: 0 4px 4px 0; background: var(--ink-3); min-width: 1px; }
+  #topk .chosen.b { background: var(--signal); }
+  #topk .p { color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+  #info table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  #info td { padding: 1.5px 0; vertical-align: baseline; }
+  #info td:first-child { color: var(--ink-2); }
+  #info td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  #iid { color: var(--ink-2); font-size: 12px; word-break: break-all; margin: 0; }
+  #iid.id { font-family: var(--mono); font-size: 11.5px; }
+  #info canvas { display: block; width: 100%; border-radius: 4px; }
+  #info figure { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  #info figcaption { color: var(--ink-2); font-size: 12px; }
+  .share { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 8px; align-items: center; font-size: 12px; }
+  .share .b { height: 8px; border-radius: 0 4px 4px 0; background: var(--weights); min-width: 1px; }
+  .share .v { color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+
+  /* dock: transport + the run's curves --------------------------------------------------------------- */
+  #dock { grid-area: dock; display: flex; gap: 16px; padding: 10px 14px 9px; background: var(--panel);
+          border-top: 1px solid var(--hair); min-width: 0; }
+  #transport { flex: 0 0 286px; align-self: flex-start; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  #transport .keys { display: flex; align-items: center; gap: 6px; }
+  #play { width: 40px; height: 32px; padding: 0; font-size: 15px; }
+  .keys .btn.sq { width: 32px; height: 32px; padding: 0; }
+  #stepline { font-size: 19px; font-weight: 650; letter-spacing: -0.2px; line-height: 1.15; }
+  #stepline small { font-size: 12.5px; font-weight: 400; color: var(--ink-2); letter-spacing: 0; margin-left: 4px; }
+  #facts { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 0 16px; font-size: 12px; }
+  #facts dt { color: var(--ink-2); } #facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #facts div { display: flex; flex-direction: column; }
+  #chartwrap { flex: 1 1 auto; position: relative; min-width: 0; height: 178px; }
+  #chart { display: block; width: 100%; height: 100%; cursor: ew-resize; touch-action: none; }
+  #charttip { position: absolute; top: 0; left: 0; padding: 5px 8px; font-size: 12px; pointer-events: none; display: none;
+              white-space: nowrap; font-variant-numeric: tabular-nums; z-index: 3; box-shadow: 0 2px 10px rgb(0 0 0 / 0.14); }
+  #charttip b { font-weight: 650; } #charttip i { font-style: normal; color: var(--ink-2); }
+  #charttip .k { display: inline-block; width: 12px; height: 0; border-top: 2px solid var(--ink); vertical-align: middle; margin-right: 5px; }
+  body.slim #dock { padding-top: 7px; padding-bottom: 7px; }
+  body.slim #facts, body.slim #transport .opts { display: none; }
+  body.slim #transport { flex-direction: row; align-items: center; align-self: center; flex: 0 0 auto; gap: 14px; }
+  body.slim #chartwrap { height: 46px; }
+  body.slim #transport .opts.keep { display: flex; }
+
+  dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--hair); border-radius: 10px; padding: 0;
+           max-width: min(940px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
+  dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+  dialog header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px;
+                  border-bottom: 1px solid var(--hair); position: sticky; top: 0; background: var(--panel); }
+  dialog h2 { font-size: 14px; margin: 0; font-weight: 650; }
+  dialog .body { padding: 12px 16px 16px; overflow: auto; }
+  dialog table { border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  dialog th, dialog td { text-align: right; padding: 3px 10px; border-bottom: 1px solid var(--hair); white-space: nowrap; }
+  dialog th { color: var(--ink-2); font-weight: 500; position: sticky; top: 0; background: var(--panel); }
+  dialog td.txt, dialog th.txt { text-align: left; max-width: 380px; overflow: hidden; text-overflow: ellipsis; }
+  dialog td.txt { font-family: var(--mono); font-size: 12px; }
+  dialog tr[data-i] { cursor: pointer; } dialog tr[data-i]:hover td { background: var(--panel-2); }
+  dialog tr.cur td { background: var(--panel-2); font-weight: 600; }
+  dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
+  dialog dt { color: var(--ink-2); } dialog dd { margin: 0; }
+  kbd { font-family: var(--mono); font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--hair);
+        border-radius: 4px; padding: 0 5px; }
+
+  @media (max-width: 880px) {
+    body { grid-template: "bar" auto "stage" minmax(0, 1fr) "dock" auto / minmax(0, 1fr); }
+    #side { position: fixed; right: 0; top: 0; bottom: 0; width: min(348px, 100vw); z-index: 5; display: none;
+            box-shadow: -8px 0 24px rgb(0 0 0 / 0.2); }
+    body.side-open #side { display: flex; }
+    #dock { flex-direction: column; gap: 8px; }
+    #transport, body.slim #transport { flex: 0 0 auto; align-self: stretch; flex-direction: column; align-items: stretch; gap: 7px; }
+    #chartwrap { height: 132px; flex: 0 0 auto; }
+    #legend { width: 190px; padding: 7px 9px 8px; } #legend p { display: none; }
+    #bar { flex-wrap: nowrap; overflow-x: auto; gap: 10px; padding: 7px 10px; scrollbar-width: none; }
+    #bar h1, #bar .spacer { display: none; }
+    #runnote { flex: 0 0 auto; max-width: 78vw; }
+    .menu .pop { position: fixed; right: 8px; top: 46px; }
+  }
+  @media (min-width: 881px) { #sidebtn, #sideclose { display: none; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 <script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
 </head>
 <body>
-<canvas id="c"></canvas>
-
-<div id="ui" class="panel">
-  <h1>GW1B model visualizer <small id="title"></small></h1>
-  <div class="row" id="runrow"><label>run</label><select id="run"></select><button id="rescan" title="re-read the run directories">↻</button></div>
-  <div class="row" id="steprow"><label>step</label><select id="step"></select>
-    <label style="min-width:0"><input type="checkbox" id="follow" checked> follow latest</label></div>
-  <div id="metrics"></div>
-  <div class="row"><label>show</label>
+<header id="bar">
+  <h1>GW1B model visualizer</h1>
+  <label class="field" id="runfield"><span>Run</span><select id="run" aria-label="Run"></select></label>
+  <span id="runnote" class="note"></span>
+  <label class="field"><span>Colour</span>
     <select id="mode">
-      <option value="rms">weight magnitude (block RMS)</option>
-      <option value="mean">weight sign (block mean)</option>
-      <option value="delta">change since previous checkpoint</option>
-    </select></div>
-  <div class="row"><label>scale</label>
-    <select id="scale"><option value="tensor">per tensor</option><option value="global">global</option></select>
-    <label style="min-width:0"><input type="checkbox" id="labels" checked> labels</label>
-    <label style="min-width:0"><input type="checkbox" id="connections" checked> connections</label></div>
-  <div class="row"><label>spacing</label><input type="range" id="spacing" min="0.5" max="3" step="0.1" value="1">
-    <button id="reset">reset view</button></div>
-  <canvas id="legend" width="300" height="14"></canvas>
-  <div id="legendlbl"><span id="lmin"></span><span id="lmid"></span><span id="lmax"></span></div>
-  <div id="status"></div>
-  <div class="hint" id="hint"></div>
-</div>
+      <option value="w">Weights, size</option>
+      <option value="ws">Weights, sign</option>
+      <option value="u">Update, size</option>
+      <option value="us">Update, sign</option>
+      <option value="rel">Update ÷ weights</option>
+    </select></label>
+  <label class="field"><span>Scale</span>
+    <select id="scale">
+      <option value="frame">Per tensor, this checkpoint</option>
+      <option value="run">Per tensor, whole run</option>
+      <option value="global">All matrices together</option>
+    </select></label>
+  <label class="check"><input type="checkbox" id="heights" checked><span>Height shows update size</span></label>
+  <span class="spacer"></span>
+  <details class="menu" id="viewmenu">
+    <summary class="btn">View</summary>
+    <div class="card pop">
+      <label class="check"><input type="checkbox" id="flow" checked><span>Data flow lines</span></label>
+      <label class="check"><input type="checkbox" id="showlabels" checked><span>Labels</span></label>
+      <label class="check"><input type="checkbox" id="rotate"><span>Turn the model slowly</span></label>
+      <label class="field"><span>Space between blocks</span><input type="range" id="spacing" min="0.6" max="2.6" step="0.1" value="1"></label>
+      <button class="btn" id="theme">Switch to light</button>
+    </div>
+  </details>
+  <button class="btn" id="reset" title="Fit the whole model (R)">Reset view</button>
+  <button class="btn" id="helpbtn" aria-haspopup="dialog">Help</button>
+  <button class="btn" id="sidebtn">Prompt and details</button>
+</header>
 
-<div id="info" class="panel">
-  <h2 id="iname"></h2><div class="id" id="iid"></div>
-  <table id="itable"></table>
-  <canvas id="ihist" width="276" height="70"></canvas>
-  <canvas id="itile" width="276" height="276"></canvas>
-</div>
-
-<div id="gen" class="panel">
-  <h1>Run a prompt <small>animated forward pass</small></h1>
-  <textarea id="prompt" rows="2" placeholder="type a prompt, then Generate">The students trained a language model on</textarea>
-  <div class="row">
-    <label>tokens</label><input type="number" id="maxnew" value="24" min="1" max="256" style="width:62px">
-    <label>temp.</label><input type="number" id="temp" value="0" min="0" max="2" step="0.1" style="width:56px" title="0 = greedy">
-    <label>speed</label><input type="range" id="speed" min="40" max="800" step="20" value="220" title="ms per block">
+<main id="stage">
+  <canvas id="c" tabindex="0" role="img" aria-label="3D view of the model: one floor per transformer block, the token embedding below, the output head above"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <div id="status" class="card" role="status"></div>
+  <div id="nametag" class="card"></div>
+  <div id="legend" class="card">
+    <div><b id="lgtitle"></b></div>
+    <canvas id="lgbar" width="256" height="1"></canvas>
+    <div class="ends"><span id="lgmin"></span><span id="lgmid"></span><span id="lgmax"></span></div>
+    <p id="lgnote"></p>
   </div>
-  <div class="row">
-    <button id="generate">Generate</button><button id="pause">Pause</button><button id="stepbtn" title="play one token">Step</button><button id="clear">Clear</button>
-    <span id="genstatus" class="hint"></span>
-  </div>
-  <div id="tokens"></div>
-  <div class="row" style="margin-top:6px"><span id="layerlbl" class="hint"></span></div>
-  <div id="topk"></div>
-</div>
+</main>
 
-<div id="help" class="panel">drag: rotate · right-drag / shift-drag: pan · wheel: zoom · hover: details · click: focus · <kbd>r</kbd> reset</div>
+<aside id="side">
+  <section id="gen">
+    <h2>Prompt <small id="genwhere"></small><span class="spacer" style="flex:1"></span><button class="btn" id="sideclose">Close</button></h2>
+    <label class="field" id="probefield" style="display:none"><span>Recorded</span><select id="probe" aria-label="Recorded prompt"></select></label>
+    <textarea id="prompt" rows="2" placeholder="Type a prompt, then run it on this checkpoint" aria-label="Prompt"></textarea>
+    <div class="row" id="genopts">
+      <label class="field"><span>Tokens</span><input type="number" id="maxnew" value="16" min="1" max="256"></label>
+      <label class="field" title="0 picks the most likely token every time"><span>Temperature</span><input type="number" id="temp" value="0" min="0" max="2" step="0.1"></label>
+    </div>
+    <div class="row">
+      <button class="btn" id="generate">Run prompt</button>
+      <button class="btn" id="genplay" disabled>Play forward pass</button>
+      <button class="btn" id="genstep" disabled title="Play one token, then wait">One token</button>
+    </div>
+    <label class="field"><span>Time per block</span><input type="range" id="genspeed" min="40" max="700" step="10" value="200" aria-label="Milliseconds per block"><span id="genspeedlbl">200 ms</span></label>
+    <p class="note" id="genstatus"></p>
+    <div id="tokens" aria-live="off"></div>
+    <p class="note" id="attnlbl"></p>
+    <div id="topk"></div>
+  </section>
+  <section id="info">
+    <h2 id="iname">Model</h2>
+    <p id="iid"></p>
+    <div id="ibody"></div>
+  </section>
+</aside>
+
+<footer id="dock">
+  <div id="transport">
+    <div class="keys">
+      <button class="btn" id="play" aria-label="Play the run" title="Play or pause (Space)">▶</button>
+      <button class="btn sq" id="prev" aria-label="Previous checkpoint" title="Previous checkpoint (←)">◀</button>
+      <button class="btn sq" id="next" aria-label="Next checkpoint" title="Next checkpoint (→)">▶</button>
+      <div id="stepline">Step –</div>
+    </div>
+    <dl id="facts"></dl>
+    <div class="row opts">
+      <label class="field" title="Seconds of playback per checkpoint"><span>Speed</span><input type="range" id="speed" min="0.3" max="4" step="0.1" value="1" aria-label="Playback speed"></label>
+      <label class="check"><input type="checkbox" id="loop"><span>Loop</span></label>
+      <label class="check" id="followfield" title="Jump to each new checkpoint while the run trains"><input type="checkbox" id="follow" checked><span>Follow</span></label>
+    </div>
+    <div class="row opts keep">
+      <button class="btn" id="tablebtn" aria-haspopup="dialog">Checkpoint table</button>
+      <button class="btn" id="slimbtn" aria-pressed="false">Smaller</button>
+    </div>
+  </div>
+  <div id="chartwrap">
+    <canvas id="chart" tabindex="0" role="img" aria-label="Loss, learning rate and update size per block over the training steps. The checkpoint table lists the same numbers."></canvas>
+    <div id="charttip" class="card"></div>
+  </div>
+</footer>
+
+<dialog id="tabledlg" aria-labelledby="tabletitle">
+  <header><h2 id="tabletitle">Checkpoints</h2><button class="btn" data-close>Close</button></header>
+  <div class="body"><table id="frametable"></table></div>
+</dialog>
+<dialog id="helpdlg" aria-labelledby="helptitle">
+  <header><h2 id="helptitle">Reading the tower</h2><button class="btn" data-close>Close</button></header>
+  <div class="body">
+    <dl>
+      <dt>Floors</dt><dd>One floor per transformer block, block 0 at the bottom. Left of the spine: the attention matrices Q, K, V, O. Right: the MLP matrices gate, up, down. Below everything lies the token embedding; with tied embeddings the same matrix returns on top as the output head.</dd>
+      <dt>Slabs</dt><dd>Every slab is one weight matrix, drawn to scale: the depth is d_model (the residual stream), the width is the matrix's other dimension, so area is parameter count. Each cell summarises a block of weights.</dd>
+      <dt>Spine</dt><dd>The residual stream. The thin strips beside it are the RMSNorm gains; during a forward pass the middle strip shows the current token's vector after each block.</dd>
+      <dt>Timeline</dt><dd>One frame per checkpoint. Playing it blends the weights from checkpoint to checkpoint; the update colours and the slab heights show the change since the previous checkpoint.</dd>
+      <dt>Forward pass</dt><dd>The token enters at its row of the embedding, climbs the spine through every block, and leaves through the output head as a distribution over the vocabulary. The chosen token drops back to the embedding and becomes the next input.</dd>
+      <dt>Mouse</dt><dd>Drag to orbit, right-drag or shift-drag to pan, wheel to zoom towards the pointer. Hover a slab for its numbers, click to pin it and fly there, click empty space to release.</dd>
+      <dt>Keys</dt><dd><kbd>Space</kbd> play or pause the run, <kbd>←</kbd> <kbd>→</kbd> previous or next checkpoint, <kbd>Home</kbd> <kbd>End</kbd> first or last, <kbd>R</kbd> reset the view, <kbd>G</kbd> play the forward pass, <kbd>Esc</kbd> release a pinned slab.</dd>
+    </dl>
+  </div>
+</dialog>
 
 <script type="module" src="viz.js"></script>
 </body>

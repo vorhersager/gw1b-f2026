@@ -101,11 +101,14 @@ anywhere, not only from the node the job runs on.
   login node and open http://localhost:6006 on your laptop. It shows every run under `$GW1B_SCRATCH/users/<netid>/runs`
   (`gw1b tensorboard <dir>` for another folder, e.g. your team's). Inside a notebook the same thing is
   `%load_ext tensorboard` then `%tensorboard --logdir $GW1B_SCRATCH/users/$USER/runs --port 6006 --bind_all`.
-* **The model itself, in 3D**: `gw1b viz` (with a Jupyter session open) → http://localhost:6007 — the architecture as a
-  tower of slabs coloured by the weights of any checkpoint with the data flow drawn between them, hover for statistics,
-  *follow latest* reloads as the run writes new checkpoints; **change since previous checkpoint** shows which layers are
-  still moving; type a prompt to watch an animated forward pass (residual stream per block, attention over the context,
-  next-token distribution) token by token. [VISUALIZER.md](VISUALIZER.md).
+* **The model itself, in 3D**: `gw1b viz` (with a Jupyter session open) → http://localhost:6007 — the model as a tower
+  (one floor per block, every weight matrix a slab drawn to scale and coloured by a checkpoint's weights), hover for
+  statistics down to one cell. The **timeline** under it plays the run checkpoint by checkpoint: colours and slab
+  heights show which matrices are still moving, next to the loss and the learning rate; *Follow* plays each new
+  checkpoint in as the run writes it. Type a prompt to watch a forward pass token by token (residual stream per block,
+  attention over the context, next-token distribution, the chosen token returning as the next input). The trainer
+  deletes old checkpoints, so for a run you want to replay later start `gw1b viz --watch <run dir>` when it starts.
+  [VISUALIZER.md](VISUALIZER.md).
 * **Your own plot** (what goes in the paper): notebook `03`, section 4 — `metrics.jsonl` → pandas → matplotlib; re-run
   the cell to refresh. Compare runs by reading several `metrics.jsonl` files into one frame (`val/loss` vs `tokens_seen`).
 * **Weights & Biases**, if your team has accounts: compute nodes have internet, so
