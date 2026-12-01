@@ -213,3 +213,92 @@ def test_positive_control_passes_when_pieces_match(tmp_path):
 
 def test_positive_control_fails_on_a_tokenizer_mismatch(tmp_path):
     assert not planted_check.check(*planted_setup(tmp_path, index_shift=5000))
+
+
+# --- final index from Omar's pinned versions (build_pinned_index.py) -------------------------
+
+import build_pinned_index as bpi  # noqa: E402
+
+CACHE = "/scratch/omar/cache/datasets"
+REV = "210d026faf9955653af8916fad021475a3f00453"
+
+
+def omar_files():
+    ev = {"caches": {"study5_hf_home": "/scratch/omar/cache", "mmlu_hf_home": "/scratch/omar/mmlu",
+                     "datasets_subdirectory": "datasets"},
+          "study5_tasks": [{"task": "arc_easy", "dataset": "allenai/ai2_arc", "subset": "ARC-Easy",
+                            "split": "test", "count": 2376, "revision": REV},
+                           {"task": "hellaswag", "dataset": "Rowan/hellaswag", "subset": None,
+                            "split": "validation", "count": 2000, "revision": "218e"}],
+          "mmlu_prepared_tasks": [{"task": "mmlu_anatomy", "dataset": "cais/mmlu", "subset": "anatomy",
+                                   "split": "test", "count": 135, "revision": "c306"}]}
+    revs = {"arc_easy": REV, "hellaswag": "218e", "mmlu_anatomy": "c306"}
+    return ev, revs
+
+
+def test_pinned_checks_catch_every_kind_of_mismatch():
+    ev, revs = omar_files()
+    exp, problems = bpi.expected_tasks(ev, revs, {"hellaswag"})
+    assert problems == []
+    assert exp["arc_easy"]["full"] and not exp["hellaswag"]["full"] and not exp["mmlu_anatomy"]["full"]
+    assert exp["mmlu_anatomy"]["cache_dir"] == "/scratch/omar/mmlu/datasets"
+    good = {"dataset": "allenai/ai2_arc", "subset": "ARC-Easy", "split": "test", "revision": REV, "count": 2376,
+            "cache_files": [f"{CACHE}/allenai___ai2_arc/ARC-Easy/0.0.0/{REV}/ai2_arc-test.arrow"]}
+    assert bpi.check_task("arc_easy", exp["arc_easy"], good) == []
+    for change, word in [({"split": "validation"}, "split"), ({"revision": "abc"}, "revision"),
+                         ({"count": 2375}, "full split"), ({"cache_files": []}, "not loaded"),
+                         ({"cache_files": ["/home/me/.cache/huggingface/x.arrow"]}, "not all in")]:
+        problems = bpi.check_task("arc_easy", exp["arc_easy"], {**good, **change})
+        assert any(word in p for p in problems), (change, problems)
+    hs = {"dataset": "Rowan/hellaswag", "subset": None, "split": "validation", "revision": "218e",
+          "cache_files": ["/scratch/omar/cache/datasets/Rowan___hellaswag/default/0.0.0/218e/h.arrow"]}
+    assert bpi.check_task("hellaswag", exp["hellaswag"], {**hs, "count": 10042}) == []   # prefix: more is fine
+    assert bpi.check_task("hellaswag", exp["hellaswag"], {**hs, "count": 1999})          # fewer is not
+    _, problems = bpi.expected_tasks(ev, {**revs, "arc_easy": "other"}, {"hellaswag"})
+    assert problems                                                                      # Omar's files disagree
+
+
+def test_records_check_question_by_question():
+    import hashlib
+    digest = lambda d: hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()  # noqa: E731
+    ours = {"piqa": [{"goal": "g0"}, {"goal": "g1"}, {"goal": "g2"}]}
+    get_doc = lambda t, i: ours[t][i] if t in ours and i < len(ours[t]) else None         # noqa: E731
+    lines = [json.dumps({"task": "piqa", "example_id": str(i), "content_hash": digest(ours["piqa"][i])}) for i in range(3)]
+    res = bpi.check_records(lines, get_doc, digest)
+    assert res["piqa"] == {"checked": 3, "matched": 3, "mismatched": [], "missing": []}
+    lines[1] = json.dumps({"task": "piqa", "example_id": "1", "content_hash": digest({"goal": "edited"})})
+    lines.append(json.dumps({"task": "piqa", "example_id": "7", "content_hash": "x"}))
+    res = bpi.check_records(lines, get_doc, digest)
+    assert res["piqa"]["mismatched"] == [1] and res["piqa"]["missing"] == [7] and res["piqa"]["matched"] == 2
+
+
+def test_pinned_tasks_go_through_seths_extraction(tmp_path, monkeypatch):
+    """The pinned tasks must reach Seth's code unchanged: same order, same doc_ids, same text rule."""
+    import types
+    from types import SimpleNamespace as NS
+
+    class FakeTask:
+        def __init__(self, docs):
+            self.eval_docs, self.config = docs, NS(doc_to_choice=["x", "y"])
+        def doc_to_text(self, d):
+            return "Question: " + d["q"] + "\nAnswer:"
+        def doc_to_choice(self, d):
+            return d["choices"]
+        def doc_to_target(self, d):
+            return d["gold"]
+
+    words = lambda a, b: " ".join(str(i) for i in range(a, b))  # noqa: E731
+    pinned = {"arc_easy": FakeTask([{"q": words(1000, 1020), "choices": ["7", "8"], "gold": 1},
+                                    {"q": words(2000, 2005), "choices": ["9"], "gold": 0}]),
+              "piqa": FakeTask([{"q": words(3000, 3030), "choices": ["5", "6"], "gold": 0}])}
+    fake_tasks = types.ModuleType("lm_eval.tasks")
+    fake_tasks.TaskManager = lambda: None
+    fake_tasks.get_task_dict = lambda names, manager=None: (_ for _ in ()).throw(AssertionError("unpinned load"))
+    monkeypatch.setitem(sys.modules, "lm_eval", types.ModuleType("lm_eval"))
+    monkeypatch.setitem(sys.modules, "lm_eval.tasks", fake_tasks)
+    items = bpi.build_index(pinned, FakeTok(), tmp_path / "idx")
+    assert [(i["task"], i["doc_id"]) for i in items] == [("arc_easy", 0), ("arc_easy", 1), ("piqa", 0)]
+    assert items[0]["text"] == words(1000, 1020) + " 8"          # "Question:"/"Answer:" stripped, gold appended
+    meta = json.loads((tmp_path / "idx" / "test_items.json").read_text())
+    assert meta["short_items_per_task"] == {"arc_easy": 1}       # the 6-token question is too short
+    assert meta["total_items"] == 3
