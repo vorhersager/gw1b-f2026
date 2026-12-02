@@ -85,15 +85,27 @@ INDEX=$C/index-final OUT=$C/hits bash team4/contamination/submit_scan.sh
 squeue -u $USER
 ```
 
-**5. Merge** once every part has finished:
+**4b. Also scan the class data** that the 100M models were trained on (Team 3's 100M runs and the
+RQ 4.2 pilot use `/scratch/gw1b-class/data/fineweb-edu-10B`, not Team 1's shards). Same index, other shards:
 ```bash
-gw1b run --cpu --cpus 2 --mem 16G --time 0:30:00 --name contam-merge team4/contamination/merge_flags.py \
+SHARDS="/scratch/gw1b-class/data/fineweb-edu-10B/train/*.bin" NPARTS=4 \
+  INDEX=$C/index-final OUT=$C/hits-10B bash team4/contamination/submit_scan.sh
+```
+
+**5. Merge** once every part has finished (`--after a:b:c` on `gw1b run` waits for several jobs):
+```bash
+gw1b run --cpu --cpus 2 --mem 16G --time 0:30:00 --name contam-merge -- team4/contamination/merge_flags.py \
   --index $C/index-final --hits $C/hits --out $C/merged --tokenizer "$TOK"
+gw1b run --cpu --cpus 2 --mem 16G --time 0:30:00 --name contam-merge-10B -- team4/contamination/merge_flags.py \
+  --index $C/index-final --hits $C/hits-10B --out $C/merged-10B --tokenizer "$TOK"
 ```
 
 **6. Review stock phrasing.** Open `$C/merged/top_matches.txt`. If a frequent 13-gram is generic
 wording rather than a leaked question, put its hash (third column) in `$C/drop.txt`, one per
 line, write down why, and rerun step 5 with `--drop-hashes $C/drop.txt`.
+In the Dec 1 run all of the 20 most frequent matches were stock phrasing ("the 1960s and 1970s",
+"0,000,000,000", "1, 2, 3, 4, 5", a run of "#"). They inflate the "any match" count but cannot reach
+half of a question, so we report the ≥50% count and did not need a drop list.
 
 ## Outputs
 
@@ -104,6 +116,34 @@ line, write down why, and rerun step 5 with `--drop-hashes $C/drop.txt`.
  "example": {"shard": "train_000041.bin", "pos": 81234567}}
 ```
 `summary.json`: per benchmark: items, short (under 13 tokens, undetectable), flagged, flagged at ≥50% of 13-grams, flagged %.
+
+## Results (Dec 1, 2026)
+
+Final index: 65 tasks, 37,390 questions, all checks against RQ 4.1 passed (1,500 pilot questions matched
+one by one). Positive control on the final index: PASS (93% and 88% of planted 13-grams found).
+Outputs on Pegasus (readable by the class group):
+`/scratch/gw1b-class/users/g47825684/contamination/merged/` (Team 1 data) and `.../merged-10B/` (class data).
+
+**Reporting rule:** a question counts as contaminated when `frac_matched >= 0.5` (at least half of its
+13-grams appear in the training data). "Any match" is reported only alongside, because single matches
+are mostly stock phrases.
+
+| Benchmark | Questions | Too short | ≥50%, class 10B data | ≥50%, Team 1 data | Any match, Team 1 |
+|---|---|---|---|---|---|
+| SciQ | 1,000 | 8 | 141 (14.1%) | 247 (24.7%) | 499 (49.9%) |
+| MMLU (57 subjects) | 14,042 | 0 | 108 (0.8%) | 279 (2.0%) | 2,062 (14.7%) |
+| HellaSwag | 10,042 | 0 | 50 (0.5%) | 69 (0.7%) | 364 (3.6%) |
+| ARC-Easy | 2,376 | 233 | 17 (0.7%) | 17 (0.7%) | 67 (2.8%) |
+| PIQA | 1,838 | 272 | 5 (0.3%) | 10 (0.5%) | 35 (1.9%) |
+| ARC-Challenge | 1,172 | 64 | 4 (0.3%) | 5 (0.4%) | 31 (2.6%) |
+| LAMBADA | 5,153 | 0 | 0 | 0 | 25 (0.5%) |
+| OpenBookQA | 500 | 215 | 0 | 0 | 0 |
+| WinoGrande | 1,267 | 0 | 0 | 0 | 0 |
+
+SciQ's flagged items match nearly in full (top items 91–92% of 13-grams): its support passages are
+textbook-style text that FineWeb-Edu contains. MMLU's ≥50% flags are concentrated in history subjects
+(US 100, world 41, European 35 on Team 1 data), whose questions quote well-known documents.
+HellaSwag covers the full validation split; RQ 4.1 Study 5 scored doc_id 0–1999.
 
 ## Limits to report
 

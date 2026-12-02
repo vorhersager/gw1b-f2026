@@ -32,4 +32,4 @@ for ((k = 0; k < NPARTS; k++)); do
         --index "$INDEX" --shards "$SHARDS" --out "$OUT" --part "$k/$NPARTS"
 done
 echo "Watch with: squeue -u \$USER   (gw1b status is broken; see the troubleshooting log)"
-echo "When all parts are done, run merge_flags.py (README step 6)."
+echo "When all parts are done, run merge_flags.py (README step 5)."
