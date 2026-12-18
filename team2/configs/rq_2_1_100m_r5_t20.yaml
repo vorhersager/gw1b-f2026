@@ -1,0 +1,16 @@
+# Team 2 RQ 2.1: 100M r5, 20 tokens/parameter.
+# Fixed head_dim=64, query/KV ratio=3, and d_ff/d_model=8/3.
+extends: ../../configs/100m.yaml
+model:
+  d_model: 1344
+  n_layers: 3
+  n_heads: 21
+  n_kv_heads: 7
+  head_dim: 64
+  d_ff: 3584
+optim:
+  lr: 4.8e-3
+run:
+  name: rq_2_1_100m_r5_t20
+  out_dir: ${GW1B_SCRATCH}/teams/team2/runs
+  total_tokens: 2_000_000_000
