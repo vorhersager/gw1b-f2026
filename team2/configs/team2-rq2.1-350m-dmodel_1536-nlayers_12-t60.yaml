@@ -1,0 +1,17 @@
+# Team 2 RQ 2.1: 350M (d_model=1536, n_layers=12), ~60 tokens/parameter.
+extends: ../../configs/350m.yaml
+model:
+  d_model: 1536
+  n_layers: 12
+  n_heads: 24
+  n_kv_heads: 6
+  head_dim: 64
+  d_ff: 4096
+optim:
+  lr: 4.8e-3
+  warmup_steps: 1000
+run:
+  name: team2-rq2.1-350m-dmodel_1536-nlayers_12-t60
+  batch_size: 256
+  total_tokens: 21_000_000_000
+  out_dir: ${GW1B_SCRATCH}/teams/team2/runs
