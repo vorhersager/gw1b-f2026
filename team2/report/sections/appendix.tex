@@ -1,0 +1,143 @@
+\section{Production Validation History}
+\label{app:checkpoints}
+We evaluate the scaling law at $N=1.15\times10^9$ and the cumulative token count at each validation step (Table~\ref{tab:all}). We hold the coefficients fixed throughout training and compute errors before rounding. Negative values indicate that the scaling law underestimates loss. The learning rate reaches zero at step 9,536.
+
+\begin{table}[!ht]
+\centering
+\caption{GW-1B validation loss and cumulative training cost through each evaluation step. FLOPs are in units of $10^{18}$. We report loss and the difference between predicted and measured loss in nats per token. The last column gives the signed relative error.}
+\label{tab:all}
+\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}rrrrrrrrr@{}}
+\toprule
+Step & Tokens & FLOPs & A100 hours & USD & Measured & Predicted & Difference & Error\\
+\midrule
+\inputrows assets/checkpoint_rows.tex
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\clearpage
+\section{Decoding Conditions at t20}
+\label{app:timing}
+Table~\ref{tab:timing} reports medians for all four combinations of implementation and cache capacity. We time one generated token at a time after processing the prompt. The measurements exclude tokenization, prompt processing and data transfer to a client. The difference between the two implementations is especially large for deeper models.
+
+\begin{table}[!ht]
+\centering
+\caption{Median milliseconds per token on one A100. The column headings give allocated cache capacities in positions. Each entry summarizes two independent timing runs with five repeats each.}
+\label{tab:timing}
+\begin{tabular*}{0.82\textwidth}{@{\extracolsep{\fill}}rrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Standard generation} & \multicolumn{2}{c}{Compiled step}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Layers & 512 & 2,048 & 512 & 2,048\\
+\midrule
+3  & 3.255 & 4.623 & 0.983 & 1.128\\
+7  & 8.126 & 9.548 & 1.781 & 2.092\\
+12 & 11.080 & 14.914 & 2.449 & 2.974\\
+23 & 21.936 & 21.871 & 4.157 & 4.715\\
+56 & 55.343 & 54.881 & 9.602 & 10.622\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\section{Sensitivity of the Production Forecast}
+\label{app:sensitivity}
+
+Across the three objectives, estimates of $\alpha$ for the ten-run sample range from 0.133 to 0.250 (Table~\ref{tab:sensitivity}). The predicted losses differ by just 0.0164. Changes in one coefficient can be offset by changes in others, leaving forecasts close at the target size.
+
+\begin{table}[!ht]
+\centering
+\caption{Sensitivity to sample size and residual objective. Log MSE and raw MSE minimize squared error in log loss and loss, respectively. All targets use 1.15B parameters and 10B tokens. See Table~\ref{tab:fit-costs} for training costs.}
+\label{tab:sensitivity}
+\small
+\begin{tabular*}{0.90\textwidth}{@{\extracolsep{\fill}}rlrrrr@{}}
+\toprule
+Runs & Objective & $\alpha$ & $\beta$ & Forecast & ARE\\
+\midrule
+10 & Log Huber & .133 & .273 & 2.4051 & 1.07\%\\
+10 & Log MSE & .250 & .247 & 2.4215 & 1.76\%\\
+10 & Raw MSE & .227 & .248 & 2.4160 & 1.53\%\\
+\midrule
+12 & Log Huber & .174 & .245 & 2.4126 & 1.39\%\\
+12 & Log MSE & .338 & .221 & 2.4382 & 2.46\%\\
+12 & Raw MSE & .310 & .218 & 2.4319 & 2.20\%\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Adding the 200M and 350M t30 runs increases all three forecasts. The log Huber estimate rises by 0.0075 and stays within tolerance. Both squared error fits exceed the tolerance on the twelve-run sample. A single production endpoint provides limited evidence about which objective would perform best at other scales.
+
+We also vary the proxy architecture and random seed. Replacing the original 50M model of width 512 and depth 12 with a model of width 576 and depth nine at all three budgets increases the forecast to 2.4354. Including two additional 100M t20 seeds alongside the original ten runs changes it to 2.4059. Changing the smallest architecture has a larger effect in these experiments, although the seed comparison covers only one setting.
+
+For each bootstrap sample, we resample the ten original runs with replacement within each model size, preserving the number of runs per size. We draw three 100M t20 seeds with replacement and use their mean loss wherever that setting appears in the sample. Across 300 log Huber refits, the median forecast is 2.4057 and the central 95\% range is 2.3779 to 2.4923. In 43 draws an estimate reaches a parameter bound. The range measures sensitivity to resampling the available observations. It excludes uncertainty from changes in corpus, optimization and model family.
+
+\clearpage
+\section{Zero-Shot Accuracy of the Scaling Proxies}
+\label{app:benchmarks}
+
+We use the Language Model Evaluation Harness \citep{harness} to evaluate each scaling proxy on 10,042 HellaSwag \citep{hellaswag}, 2,376 ARC-Easy \citep{arc} and 1,838 PIQA \citep{piqa} examples. We use batches of 16 on an NVIDIA A100 PCIe GPU with 80\,GB of memory. We select the answer with the highest conditional log likelihood and repeat the comparison after normalizing for answer length. Only validation loss enters the scaling fit.
+
+At each model size, length-normalized accuracy increases with training budget on all three tasks (Figure~\ref{fig:downstream}). The 350M model at t30 achieves the highest normalized accuracy on HellaSwag (42.87\%), ARC-Easy (56.78\%) and PIQA (68.17\%). Relative to t20, these gains amount to 2.11, 1.39 and 0.81 percentage points, respectively.
+
+The ranking depends in part on how we score answers. At 350M, raw ARC-Easy accuracy is 61.53\% at both t20 and t30. At 100M, raw PIQA accuracy falls from 62.84\% to 62.35\% over the same increase in budget, while normalized accuracy rises from 61.48\% to 61.86\%.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=\textwidth]{assets/downstream.png}
+\caption{Length-normalized zero-shot accuracy for the twelve scaling proxies. Lines connect models trained at the same number of tokens per parameter. Each task has its own vertical scale. Table~\ref{tab:benchmarks} reports both raw and normalized scores.}
+\label{fig:downstream}
+\end{figure}
+
+\begin{table}[!ht]
+\centering
+\caption{Zero-shot accuracy (\%) for the models in Table~\ref{tab:proxies}. Raw scores use the log likelihood of the answer. Normalized scores adjust for answer length. Bold entries mark the highest accuracy in each column, including ties.}
+\label{tab:benchmarks}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lcrrrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{HellaSwag} & \multicolumn{2}{c}{ARC-Easy} & \multicolumn{2}{c}{PIQA} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+Size & Budget & Raw & Normalized & Raw & Normalized & Raw & Normalized\\
+\midrule
+\inputrows assets/benchmark_rows.tex
+\bottomrule
+\end{tabular*}
+\end{table}
+
+At 350M, increasing the budget from 7B to 10.5B tokens requires 50\% more training FLOPs. The runs used 69.33 and 92.32 A100 hours, respectively, at estimated costs of \$138.65 and \$184.63 (Table~\ref{tab:run-costs}).
+
+\clearpage
+\section{Training Costs by Run and Forecast}
+\label{app:costs}
+
+We estimate training compute as $D(6N+12LTd)$ FLOPs for $D$ tokens, $N$ parameters, $L$ layers, sequence length $T=2{,}048$ and width $d$. We multiply elapsed training time by the number of GPUs and estimate dollar costs at \$1 per V100 hour and \$2 per A100 hour.
+
+\begin{table}[!ht]
+\centering
+\caption{Training cost by checkpoint, with FLOPs in units of $10^{18}$. We evaluate all shapes on the same 8,192 validation windows. For the scaling proxies and GW-1B, we report validation loss at the final optimization step.}
+\label{tab:run-costs}
+\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrrrlrr@{}}
+\toprule
+Size & Width $\times$ layers & Budget & Seed & Loss & Tokens & FLOPs & GPU & Hours & USD\\
+\inputrows assets/run_cost_rows.tex
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\caption{Training cost of the proxy runs used in each fit. The fits share observations, so their costs are not additive. All three objectives use the same runs for a given sample.}
+\label{tab:fit-costs}
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+Fit & Runs & Tokens (B) & FLOPs ($10^{18}$) & V100 hours & A100 hours & USD\\
+\midrule
+\inputrows assets/fit_cost_rows.tex
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The forecasts at 10B, 20B and 23B tokens all use the same ten proxy runs. We count their training cost once in Table~\ref{tab:study-costs}. The production cost corresponds to the completed 10B run.

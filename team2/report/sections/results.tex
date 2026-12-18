@@ -1,0 +1,98 @@
+\section{Scaling Results and Production Evaluation}
+\label{sec:results}
+
+\subsection{Extrapolation to the largest proxy}
+
+The eight-run fit underestimates all three 350M losses (Figure~\ref{fig:ladder}). The discrepancy grows with budget (Table~\ref{tab:heldout}). From 3.5B to 10.5B tokens the predicted improvement is 0.1360 nats, compared with an observed 0.1145. At 10.5B the error exceeds the 2\% tolerance.
+
+\begin{table}[t]
+\centering
+\caption{Predictions for the 350M size before including any of its runs. Relative errors use the unrounded losses.}
+\label{tab:heldout}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}rrrr@{}}
+\toprule
+Tokens & Prediction & Measured & ARE \\
+\midrule
+3.5B & 2.6355 & 2.6678 & 1.21\%\\
+7B & 2.5471 & 2.5933 & 1.78\%\\
+10.5B & 2.4995 & 2.5533 & 2.11\%\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The fitted floor $E$ reaches its lower bound in the eight-run fit. Three distinct parameter counts provide little information about the limiting loss, particularly when both exponents are free. Adding the two 350M observations moves the fitted floor into the interior of the allowed range. The ten-run estimates are
+\begin{align*}
+ E&=1.172493, & A&=1.272562, & B&=0.587542,\\
+ \alpha&=0.133283, & \beta&=0.272611. &&
+\end{align*}
+We use unrounded coefficients for all predictions.
+
+\subsection{The GW-1B production target}
+
+The original production goal was 23B tokens, equivalent to 20 tokens per parameter at the nominal size of 1.15B. We evaluated Equation~\ref{eq:law} at this goal and at a nearby budget of 20B tokens. The respective forecasts were 2.3414 and 2.3511. The difference of 0.0097 is the projected benefit of the extra 3B tokens. Neither budget has an observed final loss.
+
+Resource constraints reduced the production budget to 10B tokens. We evaluated the previously fitted equation at this revised budget after the result became available. Table~\ref{tab:production} distinguishes the retrospective estimate from the earlier forecasts. At $N=1.15\times10^9$ and $D=10^{10}$, the model size and data contributions are approximately 0.919 and 0.314 nats, respectively. Adding the fitted floor gives a predicted loss of 2.4051.
+
+\begin{table}[t]
+\centering
+\caption{GW-1B predictions from the same ten proxy runs. Only the revised production budget has a measured endpoint.}
+\label{tab:production}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Budget & Predicted & Measured & ARE \\
+\midrule
+20B & 2.3511 & Unobserved & N/A \\
+23B & 2.3414 & Unobserved & N/A \\
+\midrule
+\textbf{10B} & \textbf{2.4051} & \textbf{2.3796} & \textbf{1.07\%}\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The production run completed 9,536 optimizer steps on eight A100 GPUs. Each step processed 512 sequences of 2,048 tokens, for a total of 9,999,220,736 tokens. The measured final loss was 2.379612, corresponding to a perplexity of 10.80. Our estimate exceeds this value by 0.0255 nats per token and meets the 2\% criterion. Substituting the exact parameter count of 1,151,125,248 and the recorded final token count yields 2.4050, with the same relative error to two decimal places.
+
+GW-1B has 3.26 times as many parameters as the largest proxy and processes 8.69 tokens per parameter, below the smallest nominal ratio of ten. Its total token count also exceeds the longest budget of 7B in the ten-run fit.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{assets/production.png}
+\caption{GW-1B predictions throughout training. Left, the dashed curve evaluates the unchanged scaling law at the nominal production size. The points trace validation losses from a single training run. Right, signed error as a percentage of the measured loss. The shaded region marks the 2\% tolerance and the diamond marks the final evaluation. Vertical lines indicate the end of warmup and the start of learning rate decay. The last two evaluations are only 36 steps apart.}
+\label{fig:production}
+\end{figure*}
+
+\subsection{Intermediate validation losses}
+
+Every 500 steps through step 9,500, we evaluate Equation~\ref{eq:law} at $N=1.15$B and the cumulative number of training tokens. Appendix~\ref{app:checkpoints} lists all targets.
+
+Figure~\ref{fig:production} shows a pronounced difference between early and late training. At 524M tokens the predicted loss is 2.7921, while the observed loss is 3.3471. At 5.24B tokens the error has fallen to 0.1791 nats, or 6.77\%. It remains close to this level through step 6,500. The prediction first enters the 2\% band at step 8,500, after 8.91B tokens. At step 9,000 the estimate is only 0.24\% below the observation. The error changes sign by step 9,500 and stays positive at the final step.
+
+Only three of the 19 intermediate predictions meet the 2\% criterion. The mean absolute error is 0.2072 nats per token and the mean absolute relative error is 7.32\%. Table~\ref{tab:phases} groups the errors by learning rate phase. These measurements share a training history and validation sample, so they describe one trajectory.
+
+\begin{table}[t]
+\centering
+\caption{Error by training phase. MAE is mean absolute error in nats per token. MAPE averages absolute percentage errors. We separate the final evaluation from the six earlier observations during decay.}
+\label{tab:phases}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Phase & Count & MAE & MAPE\\
+\midrule
+Warmup & 4 & 0.4212 & 13.57\%\\
+Constant rate & 9 & 0.2005 & 7.45\%\\
+Decay & 6 & 0.0747 & 2.95\%\\
+\midrule
+All intermediate & 19 & 0.2072 & 7.32\%\\
+Final & 1 & 0.0255 & 1.07\%\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Between step 6,500 and the end of training, the measured loss decreases by 0.2342 nats. The fitted law predicts a decrease of just 0.0345. The smaller final error reflects a rapid decline in measured loss toward a much flatter predicted curve during learning rate decay.
+
+\subsection{Sensitivity and downstream accuracy}
+
+With ten runs, log Huber gives a final error of 1.07\%. Minimizing squared error in log loss or raw loss gives 1.76\% and 1.53\%, respectively. When we include the 200M and 350M t30 runs, only log Huber remains within tolerance (Appendix~\ref{app:sensitivity}).
+
+At each of the four proxy sizes, length-normalized accuracy increases with budget on all three tasks. The 350M t30 model scores 42.87\% on HellaSwag, 56.78\% on ARC-Easy and 68.17\% on PIQA (Appendix~\ref{app:benchmarks}).

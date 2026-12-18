@@ -1,0 +1,55 @@
+\documentclass{article}
+\makeatletter
+\def\input@path{{assets/icml2026/}}
+\let\inputrows\@@input
+\makeatother
+\usepackage{microtype,graphicx,booktabs}
+\usepackage[hyperfootnotes=false]{hyperref}
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+\usepackage[preprint]{icml2026}
+\setcitestyle{citesep={,},yysep={,}}
+\usepackage{amsmath,amssymb}
+\newcommand{\authorcontact}[2]{%
+  \icmlcorrespondingauthor{\newline #1\hfill}{\href{mailto:#2}{#2}}%
+}
+\hypersetup{pdfsubject={Transformer architecture, decoding latency and validation loss prediction for GW-1B}}
+\icmltitlerunning{Transformer Shape and Loss Prediction for GW-1B}
+\begin{document}
+\twocolumn[
+\icmltitle{Transformer Shape and Loss Prediction for GW-1B}
+\begin{icmlauthorlist}
+  \icmlauthor{Mubashir Chandle}{gw}
+  \icmlauthor{Nikhil Parakh}{gw}
+  \icmlauthor{Laman Khudadatzada}{gw}
+  \icmlauthor{Ilaha Behbudova}{gw}
+  \icmlauthor{Apurva Tiwari}{gw}
+  \icmlauthor{Aysu Sarkarova}{gw}
+  \icmlauthor{Bilal Karim}{gw}
+\end{icmlauthorlist}
+\icmlaffiliation{gw}{The George Washington University, Washington, DC, USA}
+\authorcontact{Mubashir Chandle}{mubashir.chandle@gwu.edu}
+\authorcontact{Nikhil Parakh}{nikhil.parakh@gwu.edu}
+\authorcontact{Laman Khudadatzada}{l.khudadatzada@gwu.edu}
+\authorcontact{Ilaha Behbudova}{i.behbudova@gwu.edu}
+\authorcontact{Apurva Tiwari}{apurva.tiwari@gwu.edu}
+\authorcontact{Aysu Sarkarova}{aysus@gwu.edu}
+\authorcontact{Bilal Karim}{bilal.karim@gwu.edu}
+\icmlkeywords{language modeling, transformer architecture, scaling laws, inference latency}
+\vskip 0.3in
+]
+\printAffiliationsAndNotice{}
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/setup}
+\input{sections/shape}
+\input{sections/scaling}
+\input{sections/results}
+\input{sections/discussion}
+\clearpage
+\bibliographystyle{assets/icml2026/icml2026}
+\bibliography{assets/references}
+\clearpage
+\appendix
+\onecolumn
+\input{sections/appendix}
+\end{document}
