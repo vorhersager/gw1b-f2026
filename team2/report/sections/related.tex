@@ -1,0 +1,16 @@
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Depth and width.}
+\citet{kaplan} found that language modeling loss varied relatively little over a broad range of aspect ratios once model size was taken into account. Subsequent work has examined the regimes in which the choice of shape matters. \citet{tay} showed that architectural changes with similar effects on pretraining loss could yield different results after fine-tuning. The MobileLLM study compared a range of shapes near 125M and 350M parameters and found advantages for deeper, narrower networks on downstream tasks \citep{mobile}. At fixed parameter counts, \citet{petty} observed diminishing returns to depth in both language modeling and compositional generalization.
+
+\paragraph{The cost of inference.}
+The optimal allocation of computation depends on inference demand. \citet{sardana} showed how greater demand can favor training a smaller model on more tokens. At a given parameter count, the cost of generation also depends on how the model accesses cached keys and values \citep{shazeer2019,gqa}. \citet{bian2025} studied size, shape and token budget jointly, finding that wider, shallower models can improve inference efficiency while retaining competitive accuracy. We measure how the preferred shape changes with a latency limit on one accelerator.
+
+\paragraph{Scaling with parameters and data.}
+\citet{kaplan} used power laws to relate cross entropy to model size, data and compute. \citet{hoffmann} studied the allocation of a fixed training budget using training curves, comparisons at equal compute and a parametric fit to final loss. We use their third approach because our target is the loss at a specified pair of model size and token count. \citet{gadre} extended the study of extrapolation to models trained well beyond conventional token budgets and related language modeling performance to downstream accuracy. We evaluate both quantities but reserve cross entropy for the scaling fit.
+
+\paragraph{Reliability of extrapolation.}
+The fitted coefficients can depend on details of the experiment and the numerical method. \citet{besiroglu} identified sensitivity to convergence and rounding in a replication of the parametric Chinchilla fit. \citet{porian} examined how compute accounting, warmup and optimizer choices affect estimates of optimal scaling. These results motivate reporting both the fitted coefficients and the predictions obtained with alternative objectives.
+
+A separate question is which observations contain the most information about a target model. \citet{choshen} found benefits from nearby model sizes and from including intermediate checkpoints in estimation. Public model suites such as Pythia facilitate this type of analysis by releasing training histories at several scales \citep{pythia}. \citet{tissue} explicitly modeled the effect of learning rate annealing on the loss trajectory. We use the intermediate observations of GW-1B exclusively for evaluation. Keeping them outside the fit allows us to measure how much of the trajectory a law estimated from completed proxy runs can recover.

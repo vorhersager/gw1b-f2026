@@ -1,0 +1,63 @@
+\section{Models and Experimental Setup}
+\label{sec:setup}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\textwidth]{assets/block.png}
+\caption{One of the 32 decoder blocks in GW-1B. Each branch reads a normalized residual stream and adds its output to the stream. The input and output of each block have width 1,792. The smaller models use the same operations with different dimensions.}
+\label{fig:block}
+\end{figure*}
+
+\subsection{Architecture}
+
+We train causal Transformers for next-token prediction \citep{transformer}. The design follows the decoder architecture used in the LLaMA family \citep{llama}. Each token indexes a row of a learned embedding matrix. A stack of residual blocks transforms these embeddings, followed by a final normalization and a projection onto the vocabulary. We reuse the embedding matrix in the output projection \citep{press}. All models use a vocabulary of 32,000 tokens and a context length of 2,048.
+
+Figure~\ref{fig:block} shows the production block. We normalize the input to each sublayer \citep{xiong} with RMSNorm \citep{rms}. The attention sublayer applies rotary position embeddings to queries and keys \citep{rope}. Grouped query attention (GQA) shares a key and a value head among several query heads \citep{gqa}. In GW-1B, 28 query heads form seven groups of four. Each head has dimension 64. The feedforward sublayer uses a gated SwiGLU transformation \citep{swiglu}. We keep these operations common to the model family so that the experiments focus on how many times to apply them and at what width.
+
+Let $d$ denote the residual width, $L$ the number of layers and $f$ the hidden dimension of the feedforward network. With vocabulary size $V$ and $g$ queries per key and value head, the parameter count of our bias-free decoder is
+\begin{equation}
+ N = Vd + L\left[2d^2(1+1/g)+3df+2d\right]+d .
+ \label{eq:parameters}
+\end{equation}
+The attention projections contribute the quadratic term. The three feedforward matrices contribute $3df$, and the normalization weights account for the remaining linear terms inside and after the stack. Equation~\ref{eq:parameters} shows why holding total size fixed changes more than the number of blocks. As $d$ increases, a larger fraction of the budget goes to the embedding matrix.
+
+\subsection{Data and loss}
+
+All runs use English text from FineWeb-Edu \citep{fineweb} and a common byte pair encoding tokenizer. For a sequence of $T$ prediction targets, we compute the mean negative log likelihood
+\begin{equation}
+ \mathcal{L}=-\frac{1}{T}\sum_{i=1}^T
+ \log p_\theta(x_i\mid x_{<i}).
+ \label{eq:loss}
+\end{equation}
+We report loss in nats per token. The training budget $D$ counts processed tokens, including repeated exposure when a run exceeds the available training stream. We use t20 as shorthand for a nominal budget of 20 training tokens per parameter, with analogous notation for other budgets. The trainer rounds down to complete optimizer steps.
+
+We train the proxies on a sample of 10.39B tokens from FineWeb-Edu. Only the longest run of the largest scaling proxy, at 10.5B tokens, passes the end of this stream. For the shape study, we evaluate all models on 8,192 common windows evenly spaced through the validation split. We retain losses for batches of eight windows to allow paired comparisons.
+
+The production corpus draws on the first 34 files of the FineWeb-Edu 100BT sample. The preprocessing pipeline excluded all documents in the proxy validation set and their exact duplicates, then reserved 20,480 documents from the filtered stream for validation. The resulting corpus contains 26.72B training tokens and 20.92M validation tokens. GW-1B completed less than one pass through the training corpus. Its validation loss and the proxy losses refer to different held-out samples from FineWeb-Edu.
+
+\subsection{Optimization and evaluation}
+
+We implemented the experiments with the shared GW-1B training code in JAX and Flax. The two studies use different training recipes. For the shape study, we use AdamW \citep{adamw} with a batch of 128 sequences, 500 warmup steps and cosine decay to one tenth of the peak learning rate. Each model trains on four V100 GPUs in single precision. We hold the random seed, data order, sequence length and optimization settings fixed across shapes within each budget.
+
+For the scaling study and production run, we use Muon for the attention and feedforward weight matrices and AdamW for the remaining parameters \citep{muon}. The learning rate increases linearly, stays constant, then decays to zero over the final 30\% of steps. Both studies use a peak learning rate of 0.0048, weight decay of 0.1 and a gradient norm limit of 1. Table~\ref{tab:training} reports the settings that vary with scale.
+
+\begin{table}[t]
+\centering
+\caption{Training configurations for the scaling study. Batch size counts sequences per optimizer step. Warmup counts steps. The final row describes the production run.}
+\label{tab:training}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrl@{}}
+\toprule
+Size & $d$ & $L$ & Batch & Warmup & GPU \\
+\midrule
+50M  & 512  & 12 & 128 & 500 & V100\\
+100M & 768  & 12 & 128 & 500 & V100\\
+200M & 1,024 & 16 & 256 & 1,000 & V100\\
+350M & 1,280 & 18 & 256 & 1,000 & A100\\
+\midrule
+1.15B & 1,792 & 32 & 512 & 2,000 & A100\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The trainer evaluates 20 validation batches at the end of each scaling run and 40 for production. The number of sequences per batch depends on device count and memory. The two studies therefore use separate loss measurements even for the 100M t20 configuration that appears in both.

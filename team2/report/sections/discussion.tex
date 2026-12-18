@@ -1,0 +1,45 @@
+\section{Discussion and Limitations}
+\label{sec:discussion}
+
+\paragraph{What transfers across scales?}
+Embeddings account for 42.7\% of the widest model and 12.2\% of the deepest, so we cannot isolate the effect of depth. Cache capacity and implementation affect which models meet a latency limit. We timed single requests. Larger batches may favor a different shape.
+
+\paragraph{What does the scaling law predict?}
+At 5.24B tokens, GW-1B was still at its peak learning rate. Every proxy had completed decay at evaluation. This difference may explain the larger intermediate errors. Testing it requires runs scheduled to end at those budgets.
+
+Production also uses a different FineWeb-Edu validation sample and batch count. One endpoint cannot separate the effects of these changes from extrapolation error.
+
+\begin{table}[t]
+\centering
+\caption{Training cost by experiment. Tokens are in billions and FLOPs in units of $10^{18}$. We estimate costs at \$1 per V100 hour and \$2 per A100 hour.}
+\label{tab:study-costs}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Study & Tokens & FLOPs & V100 & A100 & USD\\
+\midrule
+\inputrows assets/study_cost_rows.tex
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\paragraph{Training cost.}
+The 28 runs processed 99B tokens at an estimated cost of \$4,447.52 (Table~\ref{tab:study-costs}). The ten proxies used for the forecasts cost \$822.59, about 52\% of the \$1,596.35 production run. The two remaining scaling proxies cost \$580.06. Appendix~\ref{app:costs} gives costs by run.
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+At 100M parameters, 23 layers minimized t20 loss. The 12-layer model offered a faster alternative at a small loss penalty. Its ratio of 64 supported retaining the GW-1B ratio of 56. Tripling the budget improved every shape but left the widest model slightly further behind the deepest.
+
+The ten-run fit underestimated loss for most of training. Absolute relative error averaged 7.32\% across intermediate evaluations and was 1.07\% at the endpoint.
+
+Resource constraints limited the shape study to 100M. Repeating both budgets at 350M across seeds would test whether scale changes the preferred ratio or the effect of longer training on the loss gap.
+
+We would model learning rate history using proxy checkpoints and evaluate on held-out runs with a common validation sample. Runs at 20B and 23B tokens would test the original forecasts.
+
+\section*{Acknowledgments}
+We thank Dr.~John Sipple for guidance on the experimental design and our collaborators for preparing the production corpus, training GW-1B and sharing the validation history. We acknowledge the use of the Pegasus computing cluster at The George Washington University.
+
+\section*{Impact Statement}
+Smaller models can reduce the cost of exploring training choices. Our tests cover language modeling, three English benchmarks and single-request decoding. They cannot establish suitability for decisions affecting individuals.

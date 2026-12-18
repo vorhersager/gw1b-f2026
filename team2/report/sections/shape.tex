@@ -1,0 +1,94 @@
+\section{Model Shape and Decoding Latency}
+\label{sec:shape}
+
+\subsection{Hypotheses and experimental design}
+
+We hypothesize that at 20 tokens per parameter, the deepest model achieves lower validation loss than the widest model. Under a tight decoding latency limit, we expect a shallower model to yield the lowest loss among feasible configurations. We further hypothesize that increasing the budget to 60 tokens per parameter narrows the loss gap between the deepest and widest models.
+
+We manually select five configurations close to 100M parameters (Table~\ref{tab:shapes}). We define the aspect ratio as $r=d/L$, so larger values describe wider, shallower networks. We fix $f=8d/3$ and use three query heads per key and value head. The number of query heads varies from six to 21. The configurations span almost a factor of 19 in depth, while total parameter counts range from 99.55M to 100.82M.
+
+\begin{table}[t]
+\centering
+\caption{Five Transformer shapes at approximately 100M parameters. The last column gives the percentage of all parameters in the tied embedding matrix.}
+\label{tab:shapes}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}rrrrrr@{}}
+\toprule
+$L$ & $d$ & $f$ & $r$ & $N$ (M) & Embedding \\
+\midrule
+3 & 1,344 & 3,584 & 448.00 & 100.82 & 42.7\%\\
+7 & 960 & 2,560 & 137.14 & 99.55 & 30.9\%\\
+12 & 768 & 2,048 & 64.00 & 100.09 & 24.6\%\\
+23 & 576 & 1,536 & 25.04 & 99.85 & 18.5\%\\
+56 & 384 & 1,024 & 6.86 & 100.41 & 12.2\%\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Each t20 run processes 1,999,896,576 tokens and each t60 run processes 5,999,951,872. This fixes data exposure within a budget. Attention cost still varies with $Ld$ at a fixed sequence length. We use only t20 for selection.
+
+\begin{figure*}[t]
+ \centering
+ \includegraphics[width=\textwidth]{assets/shape.png}
+ \caption{Model shape at approximately 100M parameters. Left, the line connects the four configurations on the t20 Pareto frontier. Labels give layer counts. The diamond marks our choice. Horizontal bars span the ten repeat medians and can be smaller than the symbols. Right, the vertical separation between curves shows the benefit of additional training at each depth. We test the gap hypothesis by comparing the two endpoints of each curve.}
+ \label{fig:shape}
+\end{figure*}
+
+\subsection{Measuring decoding latency}
+
+We measure greedy decoding on one NVIDIA A100 80GB PCIe GPU at batch size one. We fill a key and value cache with a fixed 64-token prompt, discard 32 warmup steps and time 256 steps individually. We synchronize after each step. We exclude compilation and prompt processing.
+
+Our main comparison uses a compiled step with capacity for 2,048 cached positions. We also test a smaller cache of 512 positions and the standard generation function. The prompt length remains fixed. The compiled step receives the model state directly, reducing overhead from the surrounding code.
+
+In each of two timing runs, we measure every condition five times in randomized order. We report the median and range of the ten repeat medians, each based on 256 steps. This measures timing variability for a fixed checkpoint. Each configuration has one training seed.
+
+\subsection{Selecting the shape at t20}
+
+The loss decreases from 3.1591 at three layers to 3.0151 at 23 layers, then rises to 3.0507 at 56 layers (Table~\ref{tab:quality}). Thus, the deepest model improves on the widest by 0.1084 nats per token, as hypothesized. Comparing only these two endpoints would miss the minimum at intermediate depth. Moving from 23 to 56 layers more than doubles the median decoding time and increases loss by 0.0356.
+
+\begin{table}[t]
+\centering
+\caption{Architecture comparison at t20. Times are milliseconds per generated token with compiled decoding and a cache capacity of 2,048. Table~\ref{tab:run-costs} reports training costs.}
+\label{tab:quality}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}rrrrr@{}}
+\toprule
+Layers & Loss & Median & Minimum & Maximum\\
+\midrule
+3  & 3.1591 & \textbf{1.128} & 1.118 & 1.174\\
+7  & 3.0715 & 2.092 & 2.080 & 2.113\\
+12 & 3.0525 & 2.974 & 2.936 & 3.009\\
+23 & \textbf{3.0151} & 4.715 & 4.663 & 4.738\\
+56 & 3.0507 & 10.622 & 10.190 & 10.832\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+For a median latency limit $\tau$, we choose the feasible model with lowest loss. Writing $\ell_i$ and $m_i$ for the validation loss and median time of configuration $i$, this rule is
+\begin{equation}
+ i^*(\tau) = \underset{i\,:\,m_i\leq\tau}{\operatorname{argmin}}\;\ell_i .
+ \label{eq:select}
+\end{equation}
+The models with 3, 7, 12 and 23 layers each minimize loss for some interval of $\tau$ (Figure~\ref{fig:shape}a). The 56-layer model is dominated at every limit where it is feasible. The same four models form the frontier under both implementations and both cache capacities. The thresholds themselves change substantially across implementations, as shown in Appendix~\ref{app:timing}.
+
+At a median limit of 3 ms per token, the 12-layer model has the lowest feasible loss. Its 2.974 ms median corresponds to about 336 tokens per second, compared with 212 for the 23-layer model. This illustrative limit applies to the median. Some repeats exceed it.
+
+We select the 12-layer model of width 768 as our reference. Relative to the model with the lowest loss, it saves 1.741 ms per token, or 36.9\%, for an increase of 0.0373 nats per token. Generating 256 tokens at these median times would save about 0.45 seconds. Reducing depth to seven layers saves another 0.882 ms per token and costs 0.0190 nats.
+
+We also compare zero-shot accuracy on the three tasks described in Appendix~\ref{app:benchmarks}. At t20 the 23-layer model leads the 12-layer model by 0.98 percentage points on HellaSwag, 2.02 on ARC-Easy and 0.71 on PIQA using length normalization. All three comparisons favor the model with the lower loss. They give a second measure of the quality cost associated with faster decoding.
+
+\paragraph{Implications for GW-1B.}
+The reference has $r=64$, close to the original GW-1B design with $r=1{,}792/32=56$. We retained that design. The group size for attention and the embedding share both change with scale, so the ratio guides the choice of proportions while the latency measurements apply specifically to the 100M models.
+
+\subsection{Does additional training close the gap?}
+
+To test whether longer training narrows the gap, we compare the widest and deepest models at both budgets. Define $G_b=\ell_{3,b}-\ell_{56,b}$, where $b$ indexes the training budget and the first subscript gives depth. A smaller positive value of $G_b$ means that the widest model is catching up. Figure~\ref{fig:shape}b shows the two loss curves. We obtain
+\begin{align*}
+ G_{20}&=3.15913-3.05074\approx 0.10839,\\
+ G_{60}&=3.04564-2.93283\approx 0.11281.
+\end{align*}
+The widest model improves by 0.11349 nats per token with additional training. The deepest model improves by 0.11792. Their similar gains leave the gap slightly larger, with $G_{60}-G_{20}=0.00442$. The predicted narrowing does not occur in this comparison.
+
+We estimate the sensitivity of the difference to the validation text by resampling 1,024 batches with replacement 20,000 times. In each draw we use the same batch indices for all four checkpoints. The central 95\% of the paired differences lies between 0.00382 and 0.00503 nats per token. This range describes variation across the sampled validation batches for these checkpoints. Variation across independent training runs remains unknown.
+
+The conclusion also depends on the pair of shapes. The gap between 12 and 23 layers falls from 0.03734 to 0.02742. The longer runs thus show some convergence among intermediate shapes, even as the two extremes remain separated. With two budgets we can measure the direction of change between t20 and t60 but cannot locate a transition in between.

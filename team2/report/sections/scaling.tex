@@ -1,0 +1,76 @@
+\section{Estimating the Scaling Law}
+\label{sec:scaling}
+
+We hypothesize that a scaling law fitted to the final losses of smaller models predicts GW-1B's final validation loss within 2\% of the measured value. We also test how sensitive the fitted exponents and the prediction are to the fitting objective, the proxy runs included and the architecture of the smallest model.
+
+\subsection{Proxy observations}
+
+At each of four model sizes (50M, 100M, 200M and 350M parameters), we train one model per budget (t10, t20 and t30). The three 100M runs complete learning rate decay at approximately 1B, 2B and 3B tokens, respectively.
+
+At every size, the improvement from t10 to t20 exceeds that from t20 to t30 (Table~\ref{tab:proxies}). For the 100M model, loss falls by 0.1021 over the second billion tokens and by 0.0494 over the third. Some budgets also coincide across sizes. Comparing 50M at t20 with 100M at t10, for instance, gives information about the effect of model size at approximately 1B training tokens.
+
+\begin{table}[t]
+\centering
+\caption{Final proxy losses in nats per token. Parentheses give nominal training tokens in billions. Asterisks mark runs excluded from the primary fit. Table~\ref{tab:run-costs} lists training costs.}
+\label{tab:proxies}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Size & t10 & t20 & t30 \\
+\midrule
+50M & 3.2777 (0.5) & 3.1518 (1) & 3.0943 (1.5)\\
+100M & 3.0343 (1) & 2.9323 (2) & 2.8828 (3)\\
+200M & 2.8040 (2) & 2.6993 (4) & 2.6536 (6)$^*$\\
+350M & 2.6678 (3.5) & 2.5933 (7) & 2.5533 (10.5)$^*$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{assets/scaling.png}
+\caption{Validation losses from the scaling study. Left, each point is the final loss of a separate training run. Lines connect budgets for the same model size. Right, the fit to eight observations at sizes up to 200M underestimates loss at all three 350M budgets. The largest error occurs at 10.5B tokens.}
+\label{fig:ladder}
+\end{figure*}
+
+\subsection{Functional form and estimation}
+
+Following the direct estimation approach of \citet{hoffmann}, we model loss as the sum of a limiting value and two decreasing functions of model size and training tokens. For numerical convenience we measure parameters in units of 100M and tokens in units of 1B. The resulting function is
+\begin{equation}
+ \widehat{\mathcal L}(N,D)=E+
+ A\left(\frac{N}{10^8}\right)^{-\alpha}+
+ B\left(\frac{D}{10^9}\right)^{-\beta}.
+ \label{eq:law}
+\end{equation}
+Here $E$ is the fitted limiting loss. The coefficients $A$ and $B$ set the magnitudes of the two contributions, while $\alpha$ and $\beta$ determine their rates of decrease. The normalization changes the units of the coefficients and leaves the exponents unchanged.
+
+For each run $i$, we use its recorded parameter count $N_i$, tokens processed $D_i$ and final loss $\ell_i$. We compute a log residual
+\begin{equation}
+ u_i=\log\widehat{\mathcal L}(N_i,D_i)-\log\ell_i.
+\end{equation}
+We minimize $\sum_i h_\delta(u_i)$ using the penalty of \citet{huber},
+\begin{equation}
+ h_\delta(u)=
+ \begin{cases}
+ u^2/2 & |u|\leq\delta,\\
+ \delta(|u|-\delta/2) & |u|>\delta .
+ \end{cases}
+ \label{eq:huber}
+\end{equation}
+We set $\delta=0.001$. Taking logs gives comparable weight to a given fractional error across the observed range of losses. The linear part of the penalty limits the influence of larger residuals.
+
+We use bounded nonlinear least squares in SciPy \citep{scipy} with nine initializations from all pairs of exponents in $\{0.1,0.3,0.7\}^2$. We initialize $A=B=0.5$ and $E$ at half the smallest observed loss. The bounds are $[10^{-8},20]$ for $E$, $[10^{-8},100]$ for $A$ and $B$, and $[0.01,2]$ for each exponent. We allow up to 5,000 function evaluations per start and retain the converged solution with the lowest objective. We call this procedure log Huber. We compare it with minimizing squared residuals on log loss and on the untransformed loss.
+
+\subsection{Validation before extrapolation}
+
+We first fit the law to eight runs up to 200M parameters. These comprise all six 50M and 100M runs and the t10 and t20 runs at 200M. Holding the entire 350M size outside this fit tests extrapolation in model size. We evaluate the resulting function at the nominal target of 350M parameters and 3.5B, 7B and 10.5B tokens.
+
+We then added the 350M t10 and t20 observations and refitted all five parameters. This ten-run fit produced the original GW-1B forecasts. To test sensitivity to the choice of training budgets, we also fit the law to all twelve runs, including the t30 observations at 200M and 350M.
+
+We report signed error as prediction minus measurement. Our primary accuracy criterion is absolute relative error,
+\begin{equation}
+ \mathrm{ARE}=100\,
+ \frac{|\widehat{\mathcal L}-\mathcal L|}{\mathcal L}.
+ \label{eq:are}
+\end{equation}
+We apply the 2\% criterion to the final production loss. All production measurements remain outside estimation and model selection.
