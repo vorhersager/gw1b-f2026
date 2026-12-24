@@ -187,6 +187,7 @@ configs/            tiny_debug, 50m, 100m, 200m, 350m, gw1b_1p15b
 notebooks/          00 hello → 01 tokenizer → 02 data → 03 train → 04 evaluate/export (+ make_notebooks.py)
 tests/              CPU smoke tests (model, KV cache, sharded training, loader, checkpoint/resume, generation, export)
 docs/               PRIMER · STUDENT_GUIDE · COLAB · VISUALIZER · INSTRUCTOR_SETUP · TEAM_PLAYBOOK · CLUSTER_FACTS · ARCHITECTURE · TROUBLESHOOTING
+app/                the public visualizer: model registry, API server (/api/v1), React page, Dockerfile for a Hugging Face Space (app/README.md)
 ```
 
 ## Developing on a laptop (no GPU needed)
