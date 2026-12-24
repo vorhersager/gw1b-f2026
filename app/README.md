@@ -183,8 +183,10 @@ this server:
 On a 2M-parameter model exported with the class tools, this server chose the same 16 tokens as the class's own
 tracer (`gw1b/viz/trace.py`) and gave the completion recorded in the timeline frame of that step.
 
-Not built or run here: the Docker image (the test machine could not download base images), and anything on
-Hugging Face. The first build there is the test of `Dockerfile`.
+The Docker image is built and started by the `app` workflow on GitHub: on December 24, 2026 it built in 94 s, and
+the container answered `/api/v1/health` and served the page. It has not been built on a laptop.
+
+Not run: anything on Hugging Face, and the real GW-1B weights.
 
 ## Limits of this first version
 
