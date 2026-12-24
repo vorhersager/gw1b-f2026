@@ -1,0 +1,15 @@
+# The model registry: every model version this app can show. The server reads this file when it starts, and the
+# page learns the list from GET /api/v1/models. Adding a model = publishing its files, adding an entry here, and
+# uploading the app again; the page stays as it is. Fields and rules: app/README.md, "The registry".
+models:
+  - id: gw-1b
+    version: "1.0"
+    name: GW-1B, Fall 2026
+    default: true                    # the model the page opens with
+    source:
+      repo: GW1B/GW-1B-Base          # Hugging Face model repository
+      revision: v1.0                 # a tag: these files never change
+    engine: llama                    # the server code that runs this kind of network (app/server/engines/)
+    metadata:
+      term: Fall 2026
+      summary: First GW model, trained from random initialization on GW's Pegasus cluster
