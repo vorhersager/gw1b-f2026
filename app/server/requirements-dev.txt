@@ -1,0 +1,4 @@
+# For the tests:  cd app && python -m pytest server/tests
+-r requirements.txt
+pytest
+httpx

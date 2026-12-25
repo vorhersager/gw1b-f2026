@@ -523,7 +523,7 @@ function paintEdges() {   // default outline, the hovered / pinned slab in ink, 
   for (const s of [S.hover, S.pinned]) if (s != null) for (const m of S.slabs[s].meshes) hi.add(m.userData.box);
   S.boxes.forEach((m, k) => {
     const g = m.userData && m.userData.top ? m.userData.top.uniforms.uGlow.value : 0;
-    const base = m.socket ? c.axis3 : c.edge3, v = hi.has(k) ? c.ink3 : base;
+    const base = m.socket ? c.axis3 : c.edge3, v = hi.has(k) ? c.inkLin : base;
     for (let e = 0; e < 24; e++) { const o = (k * 24 + e) * 3; col[o] = lerp(v[0], c.signal3[0], g); col[o + 1] = lerp(v[1], c.signal3[1], g); col[o + 2] = lerp(v[2], c.signal3[2], g); }
   });
   S.edgeGeo.attributes.color.needsUpdate = true;
@@ -554,7 +554,7 @@ function applyTheme(force) {
   const raw = (name) => new THREE.Vector3(...hexRgb(cssVar(name)).map((v) => v / 255));                  // for the slab shader (sRGB as is)
   S.css = { ink: cssVar('--ink'), ink2: cssVar('--ink-2'), ink3: cssVar('--ink-3'), hair: cssVar('--hair'), axis: cssVar('--axis'), panel: cssVar('--panel'),
     weights: cssVar('--weights'), updates: cssVar('--updates'), signal: cssVar('--signal'),
-    edge3: lin('--edge'), ink3: lin('--ink'), axis3: lin('--axis'), signal3: lin('--signal') };
+    edge3: lin('--edge'), inkLin: lin('--ink'), axis3: lin('--axis'), signal3: lin('--signal') };
   scene.background = new THREE.Color(cssVar('--scene'));
   sideMat.color.set(cssVar('--slab-side')); signalMat.color.set(cssVar('--signal')); mutedMat.color.set(cssVar('--ink-3')); loopLine.material.color.set(cssVar('--signal'));
   if (haloMat.map) haloMat.map.dispose(); haloMat.map = haloTexture(cssVar('--signal')); haloMat.needsUpdate = true;
@@ -566,7 +566,7 @@ function applyTheme(force) {
   $('theme').textContent = theme === 'dark' ? 'Switch to light' : 'Switch to dark';
   if (S.edgeGeo) { paintEdges(); paintFlow(); }
   if (S.gen) repaintStrips();
-  chartDirty = true; refreshView(); S.dirty = true;
+  chartDirty = true; refreshView(); chartOverlay(); S.dirty = true;
 }
 
 // ---- camera ------------------------------------------------------------------------------------------------
@@ -1130,7 +1130,7 @@ function renderTokens(nNew, current) {   // the prompt plus the first nNew gener
   box.scrollTop = box.scrollHeight;
 }
 function showAttention(layer) {
-  const g = S.gen, d = decodeStep(g.trace.steps[g.token]), a = layer >= 0 ? d.attn[layer] : null, spans = $('tokens').children;
+  const g = S.gen, s = g.trace.steps[g.token], a = layer >= 0 && s ? decodeStep(s).attn[layer] : null, spans = $('tokens').children;   // no step after the last token
   for (let k = 0; k < spans.length; k++) spans[k].style.setProperty('--a', a && k < a.length ? a[k].toFixed(3) : '0');
   $('attnlbl').textContent = a ? `Shading: how much block ${S.floors[layer] ? S.floors[layer].layer : layer} attends to each earlier token (mean over heads).` : '';
 }

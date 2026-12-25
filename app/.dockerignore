@@ -1,0 +1,6 @@
+# what the image is built without: packages and builds of the laptop, caches, the tests
+web/node_modules
+web/dist
+**/__pycache__
+**/.pytest_cache
+server/tests
